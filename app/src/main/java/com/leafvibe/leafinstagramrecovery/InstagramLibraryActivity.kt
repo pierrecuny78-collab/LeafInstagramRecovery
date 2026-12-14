@@ -3,341 +3,1560 @@ package com.leafvibe.leafinstagramrecovery
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
 import androidx.lifecycle.lifecycleScope
+import coil.compose.AsyncImage
+import java.io.File
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
+/**
+ * Bibliothèque de savoir en vidéo, inspirée de Wikipédia pour la recherche
+ * et d'Instagram pour le défilement vertical — mais uniquement dans la
+ * bibliothèque de Pierre, sans retourner dans Instagram.
+ *
+ * Couches de données :
+ *  - JSON originaux déposés : copies immuables + registre (page Paramètres) ;
+ *  - bibliothèque/playlists : modifiables librement, sans jamais toucher aux originaux.
+ */
 class InstagramLibraryActivity : ComponentActivity() {
     private lateinit var db: InstagramLibraryDb
+    private lateinit var jsonStore: JsonSourceStore
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        db=InstagramLibraryDb(this)
-        val themeChoice=getSharedPreferences("leaf_recovery",MODE_PRIVATE).getString("theme_choice","Violet") ?: "Violet"
-        val libraryColors=when(themeChoice) {
-            "Océan" -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF006A75),secondary=androidx.compose.ui.graphics.Color(0xFF4B6268),background=androidx.compose.ui.graphics.Color(0xFFF2FAFB),surface=androidx.compose.ui.graphics.Color(0xFFF2FAFB))
-            "Forêt" -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF386A45),secondary=androidx.compose.ui.graphics.Color(0xFF52634F),background=androidx.compose.ui.graphics.Color(0xFFF4F8F1),surface=androidx.compose.ui.graphics.Color(0xFFF4F8F1))
-            "Sombre" -> darkColorScheme(primary=androidx.compose.ui.graphics.Color(0xFFD0BCFF))
-            "Rose" -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF985477),secondary=androidx.compose.ui.graphics.Color(0xFF765568),background=androidx.compose.ui.graphics.Color(0xFFFFF7FA),surface=androidx.compose.ui.graphics.Color(0xFFFFF7FA))
-            else -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF6750A4),secondary=androidx.compose.ui.graphics.Color(0xFF625B71),background=androidx.compose.ui.graphics.Color(0xFFFFF7FF),surface=androidx.compose.ui.graphics.Color(0xFFFFF7FF))
+        db = InstagramLibraryDb(this)
+        jsonStore = JsonSourceStore(File(filesDir, "json_originals"))
+        val themeChoice = getSharedPreferences("leaf_recovery", MODE_PRIVATE)
+            .getString("theme_choice", "Violet") ?: "Violet"
+        val colors = when (themeChoice) {
+            "Océan" -> lightColorScheme(
+                primary = Color(0xFF006A75), secondary = Color(0xFF4B6268),
+                background = Color(0xFFF2FAFB), surface = Color(0xFFF2FAFB)
+            )
+            "Forêt" -> lightColorScheme(
+                primary = Color(0xFF386A45), secondary = Color(0xFF52634F),
+                background = Color(0xFFF4F8F1), surface = Color(0xFFF4F8F1)
+            )
+            "Sombre" -> darkColorScheme(primary = Color(0xFFD0BCFF))
+            "Rose" -> lightColorScheme(
+                primary = Color(0xFF985477), secondary = Color(0xFF765568),
+                background = Color(0xFFFFF7FA), surface = Color(0xFFFFF7FA)
+            )
+            else -> lightColorScheme(
+                primary = Color(0xFF6750A4), secondary = Color(0xFF625B71),
+                background = Color(0xFFFFF7FF), surface = Color(0xFFFFF7FF)
+            )
         }
         setContent {
-            MaterialTheme(colorScheme=libraryColors) {
-                var playing by remember { mutableStateOf<InstagramLibraryItem?>(null) }
-                if (playing != null) {
-                    val current = playing!!
-                    InstagramPlayerScreen(current, onClose={ playing=null }, onOpenExternal={
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(current.permalink)))
-                    })
-                } else {
-                    InstagramLibraryScreen(db, { playing=it }, ::exportLibrary)
-                }
+            MaterialTheme(colorScheme = colors) {
+                LibraryApp(db, jsonStore, ::exportLibrary, ::openExternal)
             }
         }
     }
-    private fun exportLibrary(uri: Uri, done: (String)->Unit) {
+
+    private fun openExternal(item: InstagramLibraryItem) {
+        if (item.permalink.isNotBlank()) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.permalink))) }
+        }
+    }
+
+    private fun exportLibrary(uri: Uri, done: (String) -> Unit) {
         lifecycleScope.launch {
             runCatching {
-                val json=withContext(Dispatchers.IO) { db.exportJson() }
+                val json = withContext(Dispatchers.IO) { db.exportJson() }
                 withContext(Dispatchers.IO) {
-                    contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(json) }
-                        ?: error("Impossible de créer le fichier.")
+                    contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)
+                        ?.use { it.write(json) } ?: error("Impossible de créer le fichier.")
                 }
-                done("Bibliothèque exportée.")
+                done("Bibliothèque exportée (playlists, notes, favoris inclus).")
             }.onFailure { done("Export impossible : ${it.message}") }
         }
     }
 }
 
+private data class PendingImport(
+    val record: JsonSourceRecord,
+    val preview: InstagramImportPreview,
+    val alreadyDeposited: Boolean
+)
+
+private sealed interface LibraryScreen {
+    data object Home : LibraryScreen
+    data object Settings : LibraryScreen
+    data class Feed(val title: String, val items: List<InstagramLibraryItem>, val startIndex: Int) : LibraryScreen
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibraryItem)->Unit, export: (Uri,(String)->Unit)->Unit) {
-    val context= LocalContext.current
-    var entries by remember { mutableStateOf(db.all()) }
-    var categories by remember { mutableStateOf(db.categories()) }
-    var search by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("Toutes") }
-    var favoritesOnly by remember { mutableStateOf(false) }
-    var watchedFilter by remember { mutableStateOf("Tous") }
-    var sort by remember { mutableStateOf("Récents") }
-    var sortMenu by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<InstagramImportPreview?>(null) }
-    var importReplace by remember { mutableStateOf(false) }
-    var defaultCategory by remember { mutableStateOf("À classer") }
-    var categoryMappings by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
-    var mappingMenu by remember { mutableStateOf<String?>(null) }
+private fun LibraryApp(
+    db: InstagramLibraryDb,
+    jsonStore: JsonSourceStore,
+    export: (Uri, (String) -> Unit) -> Unit,
+    openExternal: (InstagramLibraryItem) -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity
+    var screen by remember { mutableStateOf<LibraryScreen>(LibraryScreen.Home) }
+    var refreshTick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var importJob by remember { mutableStateOf<Job?>(null) }
+    var busyLabel by remember { mutableStateOf<String?>(null) }
+    var busyJob by remember { mutableStateOf<Job?>(null) }
     var editing by remember { mutableStateOf<InstagramLibraryItem?>(null) }
-    var selected by remember { mutableStateOf(setOf<String>()) }
-    var bulkMenu by remember { mutableStateOf(false) }
-    var categoryName by remember { mutableStateOf("") }
-    var manageCategories by remember { mutableStateOf(false) }
-    val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if(uri!=null) {
-            busy=true
-            importJob=(context as? ComponentActivity)?.lifecycleScope?.launch {
-                try {
-                    val raw=withContext(Dispatchers.IO) {
-                        val taskContext=currentCoroutineContext()
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            val out=ByteArrayOutputStream(); val buffer=ByteArray(64*1024); var total=0
-                            while(true) { taskContext.ensureActive(); val n=input.read(buffer); if(n<0) break; total+=n; require(total<=64*1024*1024) { "Fichier supérieur à 64 Mo." }; out.write(buffer,0,n) }
-                            out.toString(Charsets.UTF_8.name())
-                        } ?: error("Fichier illisible.")
-                    }
-                    val parsed=withContext(Dispatchers.Default) { InstagramJsonParser.parse(raw,defaultCategory) { !isActive } }
-                    val already=entries.map { it.shortcode.lowercase() }.toSet()
-                    categoryMappings=parsed.detectedCategories.associateWith { source -> categories.firstOrNull { it.equals(source,true) } ?: source }
-                    preview=parsed.copy(duplicateCount=parsed.duplicateCount + parsed.entries.count { it.shortcode.lowercase() in already })
-                } catch(e:CancellationException) { status="Import annulé." }
-                  catch(e:Exception) { status="Import impossible : ${e.message ?: "JSON invalide"}" }
-                finally { busy=false; importJob=null }
+    var pendingImports by remember { mutableStateOf<List<PendingImport>>(emptyList()) }
+
+    fun refresh() { refreshTick++ }
+    fun runBusy(label: String, block: suspend () -> String) {
+        busyLabel = label
+        busyJob = activity?.lifecycleScope?.launch {
+            try {
+                status = block()
+                refresh()
+            } catch (e: CancellationException) {
+                status = "Opération annulée. Tes JSON originaux et ta bibliothèque sont intacts."
+            } catch (e: Exception) {
+                status = "Impossible : ${e.message ?: "erreur inconnue"}"
+            } finally {
+                busyLabel = null
+                busyJob = null
             }
         }
     }
-    val exportPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if(uri!=null) export(uri) { status=it }
-    }
-    fun refresh() { entries=db.all(); categories=db.categories() }
-    val normalizedQuery=InstagramJsonParser.normalizeForSearch(search)
-    val visible=entries.filter { item ->
-        (selectedCategory=="Toutes" || selectedCategory in item.categories) &&
-        (!favoritesOnly || item.favorite) &&
-        (watchedFilter=="Tous" || (watchedFilter=="Vus" && item.watched) || (watchedFilter=="À voir" && !item.watched)) &&
-        (normalizedQuery.isBlank() || InstagramJsonParser.normalizeForSearch(listOf(item.title,item.caption,item.author,item.notes,item.categories.joinToString(" "),item.tags.joinToString(" ")).joinToString(" ")).contains(normalizedQuery))
-    }.let { list -> when(sort) {
-        "Anciens" -> list.reversed()
-        "Titre" -> list.sortedBy { it.title.lowercase() }
-        "Auteur" -> list.sortedBy { it.author.lowercase() }
-        "Favoris" -> list.sortedByDescending { it.favorite }
-        else -> list
-    } }
 
-    if(preview!=null) AlertDialog(
-        onDismissRequest={preview=null},
-        title={Text("Aperçu de l’import")},
-        text={
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("${preview!!.entries.size} publication(s) détectée(s)")
-                Text("${preview!!.duplicateCount} doublon(s) dans le fichier • ${preview!!.invalidCount} lien(s) Instagram invalide(s)")
-                Text("Correspondance des catégories du JSON")
-                preview!!.detectedCategories.forEach { source ->
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                        Text("$source →",Modifier.weight(1f))
-                        Box {
-                            TextButton(onClick={mappingMenu=source}) { Text(categoryMappings[source] ?: source) }
-                            DropdownMenu(expanded=mappingMenu==source,onDismissRequest={mappingMenu=null}) {
-                                categories.forEach { target -> DropdownMenuItem(text={Text(target)},onClick={categoryMappings=categoryMappings+(source to target);mappingMenu=null}) }
-                                DropdownMenuItem(text={Text("Créer « $source »")},onClick={categoryMappings=categoryMappings+(source to source);mappingMenu=null})
-                            }
+    val jsonPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            runBusy("Dépôt et analyse de ${uris.size} fichier(s) JSON…") {
+                val pending = withContext(Dispatchers.IO) {
+                    uris.map { uri ->
+                        currentCoroutineContext().ensureActive()
+                        val name = queryDisplayName(context, uri) ?: "instagram.json"
+                        // 1) Copie originale immuable + registre, avant toute analyse.
+                        val stored = context.contentResolver.openInputStream(uri)?.use { input ->
+                            jsonStore.storeOriginal(input)
+                        } ?: error("Fichier illisible : $name")
+                        // 2) Analyse depuis la copie enregistrée.
+                        val raw = File(context.filesDir, "json_originals/${stored.storedFileName}")
+                            .readText(Charsets.UTF_8)
+                        val importJobRef = currentCoroutineContext()[Job]
+                        val preview = InstagramJsonParser.parse(raw) {
+                            importJobRef?.isActive == false
                         }
+                        val existing = db.jsonSources().firstOrNull { it.sha256 == stored.sha256 }
+                        val record = JsonSourceRecord(
+                            id = existing?.id ?: UUID.randomUUID().toString(),
+                            displayName = name,
+                            sizeBytes = stored.sizeBytes,
+                            sha256 = stored.sha256,
+                            importedAt = existing?.importedAt ?: Instant.now().toString(),
+                            entryCount = preview.entries.size,
+                            duplicateCount = preview.duplicateCount,
+                            invalidCount = preview.invalidCount,
+                            storedFileName = stored.storedFileName,
+                            status = JsonSourceRecord.STATUS_OK
+                        )
+                        db.registerJsonSource(record)
+                        PendingImport(record, preview, stored.alreadyPresent)
                     }
                 }
-                Row { Checkbox(importReplace,{importReplace=it}); Text("Remplacer la bibliothèque existante") }
-                Text("Catégorie par défaut")
-                categories.forEach { cat -> Row(Modifier.clickable { defaultCategory=cat }) { RadioButton(defaultCategory==cat,{defaultCategory=cat}); Text(cat) } }
+                pendingImports = pending
+                val total = pending.sumOf { it.preview.entries.size }
+                "JSON déposé(s) et enregistré(s) dans Paramètres. $total vidéo(s) détectée(s), à confirmer."
             }
-        },
-        confirmButton={ TextButton(onClick={
-            val data=preview!!.entries.map { item ->
-                val cats=item.categories.map { source -> categoryMappings[source] ?: source }
-                    .ifEmpty { listOf(defaultCategory) }
-                item.copy(categories=cats)
-            }
-            db.upsert(data,importReplace); refresh(); status="${data.size} entrée(s) analysée(s), bibliothèque mise à jour."; preview=null
-        }) { Text("Importer") } },
-        dismissButton={TextButton(onClick={preview=null}) { Text("Annuler") }}
-    )
+        }
+    }
 
-    if(editing!=null) {
-        var note by remember(editing!!.shortcode) { mutableStateOf(editing!!.notes) }
-        var tags by remember(editing!!.shortcode) { mutableStateOf(editing!!.tags.joinToString(", ")) }
-        var cats by remember(editing!!.shortcode) { mutableStateOf(editing!!.categories.toSet()) }
-        AlertDialog(onDismissRequest={editing=null},title={Text("Classer la publication")},
-            text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Text(editing!!.title.ifBlank { "Publication Instagram" })
-                categories.forEach { cat -> Row(Modifier.clickable { cats=if(cat in cats) cats-cat else cats+cat }) {
-                    Checkbox(cat in cats,{cats=if(it) cats+cat else cats-cat}); Text(cat)
-                } }
-                OutlinedTextField(note,{note=it},label={Text("Note personnelle")})
-                OutlinedTextField(tags,{tags=it},label={Text("Tags séparés par des virgules")})
-            }},
-            confirmButton={TextButton(onClick={
-                db.update(editing!!.copy(notes=note,tags=tags.split(",").map(String::trim).filter(String::isNotBlank),categories=cats.toList().ifEmpty { listOf("À classer") }))
-                refresh(); editing=null
-            }) { Text("Enregistrer") }},
-            dismissButton={TextButton(onClick={editing=null}) { Text("Annuler") }}
+    val localVideoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            runBusy("Ajout de ${uris.size} vidéo(s) locale(s)…") {
+                val added = withContext(Dispatchers.IO) {
+                    val dir = File(context.filesDir, "local_videos").apply { mkdirs() }
+                    val items = uris.map { uri ->
+                        currentCoroutineContext().ensureActive()
+                        val name = queryDisplayName(context, uri) ?: "video.mp4"
+                        val extension = name.substringAfterLast('.', "mp4")
+                            .lowercase(Locale.ROOT).takeIf { it.length in 2..5 } ?: "mp4"
+                        val temp = File.createTempFile("video-", ".tmp", dir)
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            temp.outputStream().use { out ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    digest.update(buffer, 0, read)
+                                    out.write(buffer, 0, read)
+                                }
+                            }
+                        } ?: error("Vidéo illisible : $name")
+                        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                        val target = File(dir, "$hash.$extension")
+                        if (target.exists()) temp.delete() else check(temp.renameTo(target))
+                        InstagramLibraryItem(
+                            shortcode = "local:" + hash.take(32),
+                            permalink = "",
+                            mediaType = "local",
+                            title = name.substringBeforeLast('.'),
+                            categories = listOf(InstagramLibraryDb.DEFAULT_CATEGORY),
+                            sourceType = LibrarySourceType.LOCAL,
+                            localUri = target.absolutePath
+                        )
+                    }
+                    db.upsert(items)
+                    items.size
+                }
+                "$added vidéo(s) locale(s) ajoutée(s) à la bibliothèque."
+            }
+        }
+    }
+
+    val exportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) export(uri) { status = it } }
+
+    if (pendingImports.isNotEmpty()) {
+        ImportPreviewDialog(
+            pending = pendingImports,
+            categories = remember(refreshTick) { db.categories() },
+            onCancel = {
+                pendingImports = emptyList()
+                status = "Import non confirmé. Les JSON restent déposés dans Paramètres, " +
+                    "originaux intacts, et pourront être réanalysés plus tard."
+            },
+            onConfirm = { mappings, defaultCategory, replace ->
+                val toImport = pendingImports
+                pendingImports = emptyList()
+                runBusy("Import dans la bibliothèque…") {
+                    val inserted = withContext(Dispatchers.IO) {
+                        var totalInserted = 0
+                        toImport.forEachIndexed { index, pending ->
+                            val items = pending.preview.entries.map { item ->
+                                val mapped = item.categories.map { source ->
+                                    when {
+                                        source == InstagramLibraryDb.DEFAULT_CATEGORY -> defaultCategory
+                                        else -> mappings[source] ?: source
+                                    }
+                                }.distinct()
+                                item.copy(categories = mapped.ifEmpty { listOf(defaultCategory) })
+                            }
+                            totalInserted += db.upsert(items, replace = replace && index == 0)
+                            db.linkEntriesToSource(items.map { it.shortcode }, pending.record.id)
+                        }
+                        totalInserted
+                    }
+                    "Bibliothèque mise à jour : $inserted nouvelle(s) vidéo(s). " +
+                        "Les JSON originaux sont inchangés."
+                }
+            }
         )
     }
 
-    if(manageCategories) AlertDialog(onDismissRequest={manageCategories=false},title={Text("Catégories")},
-        text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(categoryName,{categoryName=it},label={Text("Nouvelle catégorie")})
-            Button(onClick={if(categoryName.isNotBlank()) { db.createCategory(categoryName); categoryName=""; refresh() }}) { Text("Créer") }
-            categories.filter { it!="À classer" }.forEach { cat ->
-                var renamed by remember(cat) { mutableStateOf(cat) }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(renamed,{renamed=it},Modifier.weight(1f),singleLine=true)
-                    TextButton(onClick={ if(renamed.isNotBlank() && renamed!=cat) { db.renameCategory(cat,renamed.trim()); refresh() } }) { Text("Renommer") }
-                    TextButton(onClick={db.deleteCategory(cat);refresh()}) { Text("Supprimer") }
+    editing?.let { item ->
+        EditItemDialog(
+            item = item,
+            categories = remember(refreshTick) { db.categories() },
+            onDismiss = { editing = null },
+            onSave = { updated ->
+                runBusy("Enregistrement…") {
+                    withContext(Dispatchers.IO) { db.update(updated) }
+                    "Modifications enregistrées dans la bibliothèque (JSON originaux intacts)."
+                }
+                editing = null
+            },
+            onDelete = {
+                runBusy("Retrait de la bibliothèque…") {
+                    withContext(Dispatchers.IO) { db.deleteEntry(item.shortcode) }
+                    "Vidéo retirée de la bibliothèque. Les JSON originaux sont intacts."
+                }
+                editing = null
+            }
+        )
+    }
+
+    when (val current = screen) {
+        LibraryScreen.Home -> LibraryHome(
+            db = db,
+            refreshTick = refreshTick,
+            status = status,
+            busyLabel = busyLabel,
+            onCancelBusy = { busyJob?.cancel() },
+            onImportJson = { jsonPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            onAddLocalVideo = { localVideoPicker.launch(arrayOf("video/*")) },
+            onExport = { exportPicker.launch("LeafInstagramRecovery-bibliotheque.json") },
+            onSettings = { screen = LibraryScreen.Settings },
+            onEdit = { editing = it },
+            onToggleFavorite = { item ->
+                runBusy("Mise à jour…") {
+                    withContext(Dispatchers.IO) { db.update(item.copy(favorite = !item.favorite)) }
+                    if (!item.favorite) "Ajouté aux favoris." else "Retiré des favoris."
+                }
+            },
+            onToggleWatched = { item ->
+                runBusy("Mise à jour…") {
+                    withContext(Dispatchers.IO) { db.update(item.copy(watched = !item.watched)) }
+                    if (!item.watched) "Marqué comme vu." else "Marqué comme à voir."
+                }
+            },
+            onFeed = { title, items, start -> screen = LibraryScreen.Feed(title, items, start) },
+            onClose = { activity?.finish() }
+        )
+        LibraryScreen.Settings -> SettingsScreen(
+            db = db,
+            jsonStore = jsonStore,
+            refreshTick = refreshTick,
+            status = status,
+            busyLabel = busyLabel,
+            onBack = { screen = LibraryScreen.Home },
+            onImportJson = { jsonPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            onExport = { exportPicker.launch("LeafInstagramRecovery-bibliotheque.json") },
+            runBusy = ::runBusy
+        )
+        is LibraryScreen.Feed -> FeedScreen(
+            title = current.title,
+            initialItems = current.items,
+            startIndex = current.startIndex,
+            onBack = { screen = LibraryScreen.Home; refresh() },
+            onEdit = { editing = it },
+            openExternal = openExternal,
+            onMarkWatched = { item ->
+                if (!item.watched) {
+                    activity?.lifecycleScope?.launch(Dispatchers.IO) {
+                        db.update(item.copy(watched = true))
+                    }
+                }
+            },
+            onToggleFavorite = { item, done ->
+                activity?.lifecycleScope?.launch {
+                    withContext(Dispatchers.IO) { db.update(item.copy(favorite = !item.favorite)) }
+                    done(item.copy(favorite = !item.favorite))
                 }
             }
-        }},
-        confirmButton={TextButton(onClick={manageCategories=false}) { Text("Fermer") }}
-    )
+        )
+    }
+}
 
-    Scaffold(topBar={TopAppBar(title={Text("Bibliothèque Instagram")},navigationIcon={
-        IconButton(onClick={ (context as? ComponentActivity)?.finish() }) { Icon(Icons.Default.ArrowBack,null) }
-    },actions={
-        TextButton(onClick={importPicker.launch(arrayOf("application/json","text/plain","*/*"))},enabled=!busy) { Text("Importer JSON") }
-    })}) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-            if(busy) item {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("Analyse du fichier en arrière-plan…")
-                OutlinedButton(onClick={importJob?.cancel()},modifier=Modifier.fillMaxWidth()) { Text("Annuler l'import") }
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? =
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()
+
+// ---------------------------------------------------------------------- accueil bibliothèque
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryHome(
+    db: InstagramLibraryDb,
+    refreshTick: Int,
+    status: String,
+    busyLabel: String?,
+    onCancelBusy: () -> Unit,
+    onImportJson: () -> Unit,
+    onAddLocalVideo: () -> Unit,
+    onExport: () -> Unit,
+    onSettings: () -> Unit,
+    onEdit: (InstagramLibraryItem) -> Unit,
+    onToggleFavorite: (InstagramLibraryItem) -> Unit,
+    onToggleWatched: (InstagramLibraryItem) -> Unit,
+    onFeed: (String, List<InstagramLibraryItem>, Int) -> Unit,
+    onClose: () -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(InstagramLibraryDb.ALL_CATEGORIES) }
+    var favoritesOnly by remember { mutableStateOf(false) }
+    var watchedFilter by remember { mutableStateOf<Boolean?>(null) }
+    var sort by remember { mutableStateOf(InstagramLibraryDb.SORT_RECENT) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var bulkMenu by remember { mutableStateOf(false) }
+
+    val category = selectedCategory.takeIf { it != InstagramLibraryDb.ALL_CATEGORIES }
+    val categoriesWithCounts = remember(refreshTick) { db.categoriesWithCounts() }
+    val total = remember(refreshTick) { db.count() }
+    val visible = remember(refreshTick, search, selectedCategory, favoritesOnly, watchedFilter, sort) {
+        db.search(search, category, favoritesOnly, watchedFilter, sort, limit = 1000)
+    }
+    val visibleCount = remember(refreshTick, search, selectedCategory, favoritesOnly, watchedFilter) {
+        db.searchCount(search, category, favoritesOnly, watchedFilter)
+    }
+    val suggestions = remember(refreshTick, search) {
+        if (search.isBlank()) emptyList() else db.suggestions(search)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Bibliothèque Leaf") },
+                navigationIcon = {
+                    IconButton(onClick = onClose) { Icon(Icons.Default.ArrowBack, "Retour") }
+                },
+                actions = {
+                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Paramètres") }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            // Barre de recherche avancée tout en haut, inspirée de Wikipédia.
+            item {
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Rechercher une lettre, un mot, une catégorie, un auteur, un reel…") },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    supportingText = {
+                        Text("Recherche uniquement dans ta bibliothèque, pas dans Instagram.")
+                    }
+                )
             }
-            item { OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Rechercher titre, légende, auteur, tags…")},leadingIcon={Icon(Icons.Default.Search,null)}) }
-            item { Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected=favoritesOnly,onClick={favoritesOnly=!favoritesOnly},label={Text("Favoris")})
-                FilterChip(selected=watchedFilter=="Vus",onClick={watchedFilter=if(watchedFilter=="Vus") "Tous" else "Vus"},label={Text("Déjà vus")})
-                FilterChip(selected=watchedFilter=="À voir",onClick={watchedFilter=if(watchedFilter=="À voir") "Tous" else "À voir"},label={Text("À voir")})
-            } }
-            item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected=selectedCategory=="Toutes",onClick={selectedCategory="Toutes"},label={Text("Toutes (${entries.size})")})
-                categories.forEach { cat -> FilterChip(selected=selectedCategory==cat,onClick={selectedCategory=if(selectedCategory==cat) "Toutes" else cat},label={Text("$cat (${entries.count { cat in it.categories }})")}) }
-            } }
-            item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text("${visible.size} publication(s)")
-                Row {
+            if (suggestions.isNotEmpty()) item {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    suggestions.forEach { suggestion ->
+                        SuggestionChip(
+                            onClick = { search = suggestion.removePrefix("@").removePrefix("#") },
+                            label = { Text(suggestion, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+            if (busyLabel != null) item {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(busyLabel)
+                OutlinedButton(onClick = onCancelBusy, modifier = Modifier.fillMaxWidth()) {
+                    Text("Annuler")
+                }
+            }
+            item {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == InstagramLibraryDb.ALL_CATEGORIES,
+                        onClick = { selectedCategory = InstagramLibraryDb.ALL_CATEGORIES },
+                        label = { Text("Toutes ($total)") }
+                    )
+                    categoriesWithCounts.forEach { (name, count) ->
+                        FilterChip(
+                            selected = selectedCategory == name,
+                            onClick = {
+                                selectedCategory =
+                                    if (selectedCategory == name) InstagramLibraryDb.ALL_CATEGORIES else name
+                            },
+                            label = { Text("$name ($count)") }
+                        )
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = favoritesOnly,
+                        onClick = { favoritesOnly = !favoritesOnly },
+                        label = { Text("Favoris") }
+                    )
+                    FilterChip(
+                        selected = watchedFilter == false,
+                        onClick = { watchedFilter = if (watchedFilter == false) null else false },
+                        label = { Text("À voir") }
+                    )
+                    FilterChip(
+                        selected = watchedFilter == true,
+                        onClick = { watchedFilter = if (watchedFilter == true) null else true },
+                        label = { Text("Déjà vus") }
+                    )
                     Box {
-                        TextButton(onClick={sortMenu=true}) { Text("Trier : $sort") }
-                        DropdownMenu(expanded=sortMenu,onDismissRequest={sortMenu=false}) {
-                            listOf("Récents","Anciens","Titre","Auteur","Favoris").forEach { option ->
-                                DropdownMenuItem(text={Text(option)},onClick={sort=option;sortMenu=false})
+                        TextButton(onClick = { sortMenu = true }) { Text("Trier : $sort") }
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            listOf(
+                                InstagramLibraryDb.SORT_RECENT, InstagramLibraryDb.SORT_OLDEST,
+                                InstagramLibraryDb.SORT_TITLE, InstagramLibraryDb.SORT_AUTHOR,
+                                InstagramLibraryDb.SORT_FAVORITES
+                            ).forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option) },
+                                    onClick = { sort = option; sortMenu = false }
+                                )
                             }
                         }
                     }
-                    TextButton(onClick={manageCategories=true}) { Text("Catégories") }
-                    TextButton(onClick={exportPicker.launch("LeafInstagramRecovery-bibliotheque.json")},enabled=entries.isNotEmpty()) { Text("Exporter JSON") }
                 }
-            } }
-            if(selected.isNotEmpty()) item {
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (visible.isNotEmpty()) {
+                                onFeed(feedTitle(search, selectedCategory), visible, 0)
+                            }
+                        },
+                        enabled = visible.isNotEmpty(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Défiler")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val random = db.random(search, category, favoritesOnly, watchedFilter, limit = 100)
+                            if (random.isNotEmpty()) onFeed("Aléatoire", random, 0)
+                        },
+                        enabled = visible.isNotEmpty(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Shuffle, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Aléatoire")
+                    }
+                }
+            }
+            item {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(onClick = onImportJson, enabled = busyLabel == null) {
+                        Text("Déposer des JSON")
+                    }
+                    OutlinedButton(onClick = onAddLocalVideo, enabled = busyLabel == null) {
+                        Text("Ajouter une vidéo locale")
+                    }
+                    OutlinedButton(onClick = onExport, enabled = total > 0) {
+                        Text("Exporter la bibliothèque")
+                    }
+                    OutlinedButton(onClick = onSettings) { Text("Paramètres / mes JSON") }
+                }
+            }
+            item {
+                Text(
+                    "$visibleCount vidéo(s)" +
+                        if (visibleCount > visible.size) " — ${visible.size} affichées, précise ta recherche" else "",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (selected.isNotEmpty()) item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${selected.size} sélectionnée(s)")
-                    Box { TextButton(onClick={bulkMenu=true}) { Text("Classer") }
-                        DropdownMenu(expanded=bulkMenu,onDismissRequest={bulkMenu=false}) {
-                            categories.forEach { cat -> DropdownMenuItem(text={Text(cat)},onClick={
-                                entries.filter { it.shortcode in selected }.forEach { item -> db.update(item.copy(categories=(item.categories+cat).distinct())) }
-                                selected=emptySet();bulkMenu=false;refresh()
-                            }) }
+                    Box {
+                        TextButton(onClick = { bulkMenu = true }) { Text("Classer dans…") }
+                        DropdownMenu(expanded = bulkMenu, onDismissRequest = { bulkMenu = false }) {
+                            categoriesWithCounts.forEach { (name, _) ->
+                                DropdownMenuItem(text = { Text(name) }, onClick = {
+                                    visible.filter { it.shortcode in selected }.forEach { item ->
+                                        db.update(item.copy(categories = (item.categories + name).distinct()))
+                                    }
+                                    selected = emptySet()
+                                    bulkMenu = false
+                                })
+                            }
                         }
                     }
-                    TextButton(onClick={selected=emptySet()}) { Text("Annuler") }
+                    TextButton(onClick = { selected = emptySet() }) { Text("Annuler") }
                 }
             }
-            if(visible.isEmpty()) item { Text(if(entries.isEmpty()) "Ta bibliothèque est vide. Importe un JSON Instagram ou ajoute des publications depuis tes fichiers de sauvegarde." else "Aucun résultat pour cette recherche ou ces filtres.") }
-            items(visible,key={it.shortcode}) { item ->
+            if (visible.isEmpty()) item {
+                Text(
+                    if (total == 0)
+                        "Ta bibliothèque est vide. Dépose tes fichiers JSON Instagram " +
+                            "(par exemple un an complet), puis trie-les en playlists. " +
+                            "Les fichiers originaux resteront toujours intacts."
+                    else "Aucun résultat dans ta bibliothèque pour cette recherche ou ces filtres."
+                )
+            }
+            itemsIndexed(visible, key = { _, item -> item.shortcode }) { index, item ->
                 Card {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                        if(item.thumbnail.isNotBlank()) AsyncImage(model=item.thumbnail,contentDescription=null,modifier=Modifier.fillMaxWidth().height(170.dp))
-                        Row(horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) {
-                            Text(item.title.ifBlank { "Publication Instagram" },Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                            Checkbox(item.shortcode in selected,{selected=if(it) selected+item.shortcode else selected-item.shortcode})
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (item.thumbnail.isNotBlank()) {
+                            AsyncImage(
+                                model = item.thumbnail,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxWidth().height(170.dp)
+                            )
                         }
-                        Text(listOf(item.author.takeIf(String::isNotBlank)?.let { "@$it" },item.categories.joinToString(),item.createdAt).filterNotNull().filter(String::isNotBlank).joinToString(" • "),style=MaterialTheme.typography.bodySmall)
-                        if(item.caption.isNotBlank()) Text(item.caption,maxLines=3,style=MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Button(onClick={play(item)}) { Text("Regarder") }
-                            OutlinedButton(onClick={editing=item}) { Text("Modifier") }
-                            IconButton(onClick={db.update(item.copy(favorite=!item.favorite));refresh()}) { Icon(Icons.Default.Favorite,contentDescription="Favori",tint=if(item.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
-                            TextButton(onClick={db.update(item.copy(watched=!item.watched));refresh()}) { Text(if(item.watched) "Déjà vu" else "Marquer vu") }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                item.displayTitle,
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Checkbox(
+                                checked = item.shortcode in selected,
+                                onCheckedChange = {
+                                    selected = if (it) selected + item.shortcode
+                                    else selected - item.shortcode
+                                }
+                            )
+                        }
+                        Text(
+                            listOf(
+                                if (item.isLocal) "Vidéo locale" else "Instagram",
+                                item.author.takeIf { it.isNotBlank() }?.let { "@$it" },
+                                item.categories.joinToString(),
+                                item.createdAt.take(10)
+                            ).filterNotNull().filter { it.isNotBlank() }.joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (item.displayDescription.isNotBlank()) {
+                            Text(
+                                item.displayDescription,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        if (item.tags.isNotEmpty()) {
+                            Text(
+                                item.tags.joinToString(" ") { "#$it" },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Button(onClick = {
+                                onFeed(feedTitle(search, selectedCategory), visible, index)
+                            }) { Text("Regarder") }
+                            OutlinedButton(onClick = { onEdit(item) }) { Text("Modifier") }
+                            IconButton(onClick = { onToggleFavorite(item) }) {
+                                Icon(
+                                    if (item.favorite) Icons.Default.Favorite
+                                    else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Favori",
+                                    tint = if (item.favorite) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { onToggleWatched(item) }) {
+                                Text(if (item.watched) "Déjà vu" else "Marquer vu")
+                            }
                         }
                     }
                 }
             }
-            item { if(status.isNotBlank()) Text(status,style=MaterialTheme.typography.bodySmall) }
+            item {
+                if (status.isNotBlank()) {
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun feedTitle(search: String, category: String): String = when {
+    search.isNotBlank() -> "Recherche : $search"
+    category != InstagramLibraryDb.ALL_CATEGORIES -> category
+    else -> "Ma bibliothèque"
+}
+
+// ---------------------------------------------------------------------- défilement vertical
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+private fun FeedScreen(
+    title: String,
+    initialItems: List<InstagramLibraryItem>,
+    startIndex: Int,
+    onBack: () -> Unit,
+    onEdit: (InstagramLibraryItem) -> Unit,
+    openExternal: (InstagramLibraryItem) -> Unit,
+    onMarkWatched: (InstagramLibraryItem) -> Unit,
+    onToggleFavorite: (InstagramLibraryItem, (InstagramLibraryItem) -> Unit) -> Unit
+) {
+    var items by remember(initialItems) { mutableStateOf(initialItems) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
+    val activeIndex by remember {
+        derivedStateOf {
+            val first = listState.firstVisibleItemIndex
+            val offset = listState.firstVisibleItemScrollOffset
+            val viewport = listState.layoutInfo.viewportSize.height
+            if (viewport > 0 && offset > viewport / 2) first + 1 else first
+        }
+    }
+    BackHandler { onBack() }
+    LaunchedEffect(activeIndex) {
+        items.getOrNull(activeIndex)?.let { item ->
+            if (!item.watched) {
+                onMarkWatched(item)
+                items = items.map {
+                    if (it.shortcode == item.shortcode) it.copy(watched = true) else it
+                }
+            }
+        }
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        "$title — ${(activeIndex + 1).coerceAtMost(items.size)}/${items.size}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Retour") }
+                }
+            )
+        }
+    ) { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val pageHeight = maxHeight
+            LazyColumn(
+                state = listState,
+                flingBehavior = rememberSnapFlingBehavior(listState),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                itemsIndexed(items, key = { _, item -> item.shortcode }) { index, item ->
+                    Column(Modifier.fillMaxWidth().height(pageHeight)) {
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
+                            if (index == activeIndex) {
+                                VideoPlayer(item)
+                            } else if (item.thumbnail.isNotBlank()) {
+                                AsyncImage(
+                                    model = item.thumbnail,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(if (item.isLocal) "Vidéo locale" else "Publication Instagram")
+                                }
+                            }
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                item.displayTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                listOf(
+                                    if (item.isLocal) "Vidéo locale" else "Instagram",
+                                    item.author.takeIf { it.isNotBlank() }?.let { "@$it" },
+                                    item.categories.joinToString()
+                                ).filterNotNull().filter { it.isNotBlank() }.joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (item.displayDescription.isNotBlank()) {
+                                Text(
+                                    item.displayDescription,
+                                    modifier = Modifier.heightIn(max = 110.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(onClick = {
+                                    onToggleFavorite(item) { updated ->
+                                        items = items.map {
+                                            if (it.shortcode == updated.shortcode) updated else it
+                                        }
+                                    }
+                                }) {
+                                    Icon(
+                                        if (item.favorite) Icons.Default.Favorite
+                                        else Icons.Default.FavoriteBorder,
+                                        contentDescription = "Favori",
+                                        tint = if (item.favorite) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = { onEdit(item) }) { Text("Classer / décrire") }
+                                if (!item.isLocal) {
+                                    TextButton(onClick = { openExternal(item) }) {
+                                        Text("Ouvrir dans Instagram")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun InstagramPlayerScreen(item: InstagramLibraryItem, onClose: ()->Unit, onOpenExternal: ()->Unit) {
-    var blocked by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-    var webView by remember { mutableStateOf<WebView?>(null) }
-    BackHandler { webView?.let { if(it.canGoBack()) it.goBack() else onClose() } ?: onClose() }
-    val embedType=if(item.mediaType=="tv") "tv" else if(item.mediaType=="p") "p" else "reel"
-    Scaffold(topBar={TopAppBar(title={Text("Lecture Instagram")},navigationIcon={IconButton(onClick=onClose){Icon(Icons.Default.ArrowBack,null)}})}) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            AndroidView(Modifier.weight(1f).fillMaxWidth(),factory={ context ->
+private fun VideoPlayer(item: InstagramLibraryItem) {
+    if (item.isLocal) LocalVideoPlayer(item) else InstagramEmbedPlayer(item)
+}
+
+@Composable
+private fun LocalVideoPlayer(item: InstagramLibraryItem) {
+    var error by remember(item.shortcode) { mutableStateOf(false) }
+    var videoView by remember(item.shortcode) { mutableStateOf<VideoView?>(null) }
+    DisposableEffect(item.shortcode) {
+        onDispose { videoView?.stopPlayback() }
+    }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            VideoView(context).apply {
+                videoView = this
+                setOnErrorListener { _, _, _ -> error = true; true }
+                setOnCompletionListener { seekTo(0); start() }
+                setOnClickListener { if (isPlaying) pause() else start() }
+                val path = item.localUri
+                if (path.startsWith("content://") || path.startsWith("file://")) {
+                    setVideoURI(Uri.parse(path))
+                } else {
+                    setVideoPath(path)
+                }
+                start()
+            }
+        }
+    )
+    if (error) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Cette vidéo locale n'a pas pu être lue (fichier déplacé ou format non pris en charge).")
+        }
+    }
+}
+
+@Composable
+private fun InstagramEmbedPlayer(item: InstagramLibraryItem) {
+    var loading by remember(item.shortcode) { mutableStateOf(true) }
+    var blocked by remember(item.shortcode) { mutableStateOf(false) }
+    var loadError by remember(item.shortcode) { mutableStateOf(false) }
+    var customView by remember(item.shortcode) { mutableStateOf<View?>(null) }
+    var webViewRef by remember(item.shortcode) { mutableStateOf<WebView?>(null) }
+    DisposableEffect(item.shortcode) {
+        onDispose {
+            webViewRef?.stopLoading()
+            webViewRef?.webChromeClient = null
+            webViewRef?.webViewClient = WebViewClient()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
+    var hideCustomView by remember(item.shortcode) { mutableStateOf<(() -> Unit)?>(null) }
+    BackHandler(enabled = customView != null) { hideCustomView?.invoke() }
+
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                val activity = context as? ComponentActivity
                 WebView(context).apply {
-                    webView=this
-                    settings.javaScriptEnabled=true
-                    settings.domStorageEnabled=true
-                    settings.mediaPlaybackRequiresUserGesture=false
-                    settings.loadsImagesAutomatically=true
-                    settings.cacheMode=WebSettings.LOAD_DEFAULT
-                    settings.allowFileAccess=false
-                    settings.allowContentAccess=false
+                    webViewRef = this
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = true
+                    settings.loadsImagesAutomatically = true
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this,true)
-                    webChromeClient=WebChromeClient()
-                    webViewClient=object:WebViewClient() {
-                        override fun onPageFinished(view:WebView,url:String?) { loading=false }
-                        override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
-                            val host=request.url.host.orEmpty().lowercase()
-                            val allowed=host=="instagram.com" || host.endsWith(".instagram.com") || host=="facebook.com" || host.endsWith(".facebook.com")
-                            if(!allowed) blocked=true
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                            customView = view
+                            hideCustomView = {
+                                (view.parent as? FrameLayout)?.removeView(view)
+                                customView = null
+                                callback.onCustomViewHidden()
+                            }
+                            activity?.window?.decorView?.let { decor ->
+                                (decor as? FrameLayout)?.addView(
+                                    view,
+                                    FrameLayout.LayoutParams(
+                                        FrameLayout.LayoutParams.MATCH_PARENT,
+                                        FrameLayout.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                            }
+                        }
+
+                        override fun onHideCustomView() {
+                            hideCustomView?.invoke()
+                            hideCustomView = null
+                        }
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String?) {
+                            loading = false
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            error: WebResourceError
+                        ) {
+                            if (request.isForMainFrame) {
+                                loading = false
+                                loadError = true
+                            }
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest
+                        ): Boolean {
+                            val host = request.url.host.orEmpty().lowercase(Locale.ROOT)
+                            val allowed = host == "instagram.com" ||
+                                host.endsWith(".instagram.com") ||
+                                host == "facebook.com" || host.endsWith(".facebook.com")
+                            if (!allowed) blocked = true
                             return !allowed
                         }
                     }
+                    val embedType = when (item.mediaType) {
+                        "tv" -> "tv"
+                        "p" -> "p"
+                        else -> "reel"
+                    }
+                    // Lecteur officiel Instagram uniquement : aucun téléchargement,
+                    // aucun réhébergement, aucune automatisation de compte.
                     loadUrl("https://www.instagram.com/$embedType/${item.shortcode}/embed/")
                 }
-            },update={})
-            if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(blocked) Text("Une redirection a été bloquée. Tu peux ouvrir cette publication dans Instagram.",Modifier.padding(12.dp))
-            Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(item.title.ifBlank { "Publication Instagram" },Modifier.weight(1f))
-                TextButton(onClick=onOpenExternal) { Text("Ouvrir dans Instagram") }
+            }
+        )
+        if (loading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+        }
+        if (loadError || blocked) {
+            Text(
+                if (loadError)
+                    "La vidéo n'a pas pu se charger (connexion, publication privée ou supprimée). " +
+                        "Tu peux réessayer ou l'ouvrir dans Instagram."
+                else "Une redirection a été bloquée pour rester dans ton APK.",
+                Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- paramètres / JSON déposés
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsScreen(
+    db: InstagramLibraryDb,
+    jsonStore: JsonSourceStore,
+    refreshTick: Int,
+    status: String,
+    busyLabel: String?,
+    onBack: () -> Unit,
+    onImportJson: () -> Unit,
+    onExport: () -> Unit,
+    runBusy: (String, suspend () -> String) -> Unit
+) {
+    BackHandler { onBack() }
+    val sources = remember(refreshTick) { db.jsonSources() }
+    val categoriesWithCounts = remember(refreshTick) { db.categoriesWithCounts() }
+    var confirmDeleteCopy by remember { mutableStateOf<JsonSourceRecord?>(null) }
+    var confirmRemoveEntries by remember { mutableStateOf<JsonSourceRecord?>(null) }
+    var newCategory by remember { mutableStateOf("") }
+    var confirmDeleteCategory by remember { mutableStateOf<String?>(null) }
+
+    confirmDeleteCopy?.let { record ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCopy = null },
+            title = { Text("Supprimer la copie enregistrée ?") },
+            text = {
+                Text(
+                    "La copie de « ${record.displayName} » conservée dans l'APK sera effacée " +
+                        "et le fichier disparaîtra de cette liste.\n\n" +
+                        "Ton fichier JSON externe d'origine ne sera pas touché. " +
+                        "Les vidéos déjà importées dans la bibliothèque resteront."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteCopy = null
+                    runBusy("Suppression de la copie enregistrée…") {
+                        withContext(Dispatchers.IO) {
+                            jsonStore.deleteStoredCopy(record)
+                            db.unregisterJsonSource(record.id)
+                        }
+                        "Copie enregistrée supprimée de l'APK. Ton fichier externe est intact."
+                    }
+                }) { Text("Supprimer la copie") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteCopy = null }) { Text("Annuler") }
+            }
+        )
+    }
+
+    confirmRemoveEntries?.let { record ->
+        AlertDialog(
+            onDismissRequest = { confirmRemoveEntries = null },
+            title = { Text("Retirer ses vidéos de la bibliothèque ?") },
+            text = {
+                Text(
+                    "Les vidéos qui ne viennent que de « ${record.displayName} » seront retirées " +
+                        "de la bibliothèque et de tes playlists.\n\n" +
+                        "La copie originale du JSON reste enregistrée et intacte : " +
+                        "tu pourras la réanalyser quand tu voudras."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemoveEntries = null
+                    runBusy("Retrait des vidéos…") {
+                        val removed = withContext(Dispatchers.IO) {
+                            db.removeEntriesFromSource(record.id)
+                        }
+                        "$removed vidéo(s) retirée(s). Le JSON original est intact."
+                    }
+                }) { Text("Retirer les vidéos") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveEntries = null }) { Text("Annuler") }
+            }
+        )
+    }
+
+    confirmDeleteCategory?.let { name ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCategory = null },
+            title = { Text("Supprimer la playlist « $name » ?") },
+            text = {
+                Text(
+                    "Ses vidéos seront reclassées dans « À classer » si elles n'ont pas " +
+                        "d'autre playlist. Aucun fichier JSON ne sera modifié."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteCategory = null
+                    runBusy("Suppression de la playlist…") {
+                        withContext(Dispatchers.IO) { db.deleteCategory(name) }
+                        "Playlist « $name » supprimée. JSON originaux intacts."
+                    }
+                }) { Text("Supprimer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteCategory = null }) { Text("Annuler") }
+            }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Paramètres") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Retour") }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            item {
+                Spacer(Modifier.height(4.dp))
+                Text("Mes fichiers JSON enregistrés", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Dépose ici tes JSON Instagram, par exemple un an complet. " +
+                        "Une copie exacte est conservée dans l'APK et ne change jamais : " +
+                        "modifier, renommer ou supprimer une playlist ne touche pas aux originaux. " +
+                        "Ton fichier externe d'origine n'est jamais modifié non plus.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onImportJson, enabled = busyLabel == null) {
+                        Text("Déposer des JSON")
+                    }
+                    OutlinedButton(onClick = onExport) { Text("Exporter la bibliothèque") }
+                }
+                if (busyLabel != null) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(busyLabel)
+                }
+            }
+            if (sources.isEmpty()) item {
+                Text("Aucun JSON déposé pour le moment.")
+            }
+            items(sources, key = { it.id }) { record ->
+                Card {
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(record.displayName, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${formatBytes(record.sizeBytes)} • déposé le ${record.importedAt.take(10)} • " +
+                                "${record.entryCount} vidéo(s) détectée(s)" +
+                                if (record.duplicateCount > 0) " • ${record.duplicateCount} doublon(s)" else "" +
+                                if (record.invalidCount > 0) " • ${record.invalidCount} invalide(s)" else "",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Empreinte SHA-256 : ${record.sha256.take(16)}… • " +
+                                when (record.status) {
+                                    JsonSourceRecord.STATUS_OK -> "original intact"
+                                    JsonSourceRecord.STATUS_MISSING -> "copie introuvable"
+                                    else -> "copie modifiée ou corrompue"
+                                },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextButton(onClick = {
+                                runBusy("Vérification de l'original…") {
+                                    val result = withContext(Dispatchers.IO) {
+                                        val verified = jsonStore.verifyIntegrity(record)
+                                        db.updateJsonSourceStatus(record.id, verified)
+                                        verified
+                                    }
+                                    when (result) {
+                                        JsonSourceRecord.STATUS_OK ->
+                                            "« ${record.displayName} » est toujours identique à l'original déposé."
+                                        JsonSourceRecord.STATUS_MISSING ->
+                                            "La copie enregistrée de « ${record.displayName} » est introuvable."
+                                        else ->
+                                            "Attention : la copie de « ${record.displayName} » ne correspond plus à son empreinte."
+                                    }
+                                }
+                            }) { Text("Vérifier l'original") }
+                            TextButton(onClick = {
+                                runBusy("Réanalyse du JSON original…") {
+                                    val inserted = withContext(Dispatchers.IO) {
+                                        val raw = jsonStore.readOriginal(record)
+                                        val preview = InstagramJsonParser.parse(raw)
+                                        val added = db.upsert(preview.entries)
+                                        db.linkEntriesToSource(
+                                            preview.entries.map { it.shortcode }, record.id
+                                        )
+                                        added
+                                    }
+                                    "Réanalyse terminée : $inserted nouvelle(s) vidéo(s), " +
+                                        "classement existant conservé."
+                                }
+                            }) { Text("Réanalyser / réimporter") }
+                            TextButton(onClick = { confirmRemoveEntries = record }) {
+                                Text("Retirer ses vidéos")
+                            }
+                            TextButton(onClick = { confirmDeleteCopy = record }) {
+                                Text("Supprimer la copie")
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text("Mes playlists / catégories", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Renommer ou supprimer une playlist ne modifie jamais tes JSON originaux.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newCategory,
+                        onValueChange = { newCategory = it },
+                        label = { Text("Nouvelle playlist") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            val name = newCategory.trim()
+                            if (name.isNotBlank()) {
+                                newCategory = ""
+                                runBusy("Création de la playlist…") {
+                                    withContext(Dispatchers.IO) { db.createCategory(name) }
+                                    "Playlist « $name » créée."
+                                }
+                            }
+                        },
+                        enabled = newCategory.isNotBlank()
+                    ) { Text("Créer") }
+                }
+            }
+            items(categoriesWithCounts, key = { it.first }) { (name, count) ->
+                var renamed by remember(name) { mutableStateOf(name) }
+                Card {
+                    Row(
+                        Modifier.fillMaxWidth().padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = renamed,
+                            onValueChange = { renamed = it },
+                            singleLine = true,
+                            label = { Text("$count vidéo(s)") },
+                            modifier = Modifier.weight(1f),
+                            enabled = name != InstagramLibraryDb.DEFAULT_CATEGORY
+                        )
+                        if (name != InstagramLibraryDb.DEFAULT_CATEGORY) {
+                            TextButton(
+                                onClick = {
+                                    val target = renamed.trim()
+                                    if (target.isNotBlank() && target != name) {
+                                        runBusy("Renommage de la playlist…") {
+                                            withContext(Dispatchers.IO) {
+                                                db.renameCategory(name, target)
+                                            }
+                                            "Playlist renommée en « $target ». JSON originaux intacts."
+                                        }
+                                    }
+                                },
+                                enabled = renamed.isNotBlank() && renamed.trim() != name
+                            ) { Text("Renommer") }
+                            TextButton(onClick = { confirmDeleteCategory = name }) {
+                                Text("Supprimer")
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                if (status.isNotBlank()) {
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> String.format(Locale.FRANCE, "%.1f Mo", bytes / (1024.0 * 1024.0))
+    bytes >= 1024 -> String.format(Locale.FRANCE, "%.1f Ko", bytes / 1024.0)
+    else -> "$bytes octets"
+}
+
+// ---------------------------------------------------------------------- dialogues
+
+@Composable
+private fun ImportPreviewDialog(
+    pending: List<PendingImport>,
+    categories: List<String>,
+    onCancel: () -> Unit,
+    onConfirm: (Map<String, String>, String, Boolean) -> Unit
+) {
+    val detected = remember(pending) {
+        pending.flatMap { it.preview.detectedCategories }
+            .distinct().filter { it != InstagramLibraryDb.DEFAULT_CATEGORY }
+    }
+    var mappings by remember(pending) {
+        mutableStateOf(detected.associateWith { source ->
+            categories.firstOrNull { it.equals(source, ignoreCase = true) } ?: source
+        })
+    }
+    var mappingMenu by remember { mutableStateOf<String?>(null) }
+    var defaultCategory by remember { mutableStateOf(InstagramLibraryDb.DEFAULT_CATEGORY) }
+    var replace by remember { mutableStateOf(false) }
+    val totalEntries = pending.sumOf { it.preview.entries.size }
+    val totalDuplicates = pending.sumOf { it.preview.duplicateCount }
+    val totalInvalid = pending.sumOf { it.preview.invalidCount }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Aperçu de l'import") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                pending.forEach { item ->
+                    Text(
+                        "• ${item.record.displayName} : ${item.preview.entries.size} vidéo(s)" +
+                            if (item.alreadyDeposited) " (déjà déposé, original réutilisé)" else "",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Text(
+                    "$totalEntries vidéo(s) au total • $totalDuplicates doublon(s) dans les fichiers • " +
+                        "$totalInvalid entrée(s) invalide(s) ignorée(s)."
+                )
+                Text(
+                    "Les JSON originaux sont déjà enregistrés intacts dans Paramètres. " +
+                        "L'import ne remplit que la bibliothèque et tes playlists."
+                )
+                if (detected.isNotEmpty()) {
+                    Text("Correspondance des catégories du JSON", style = MaterialTheme.typography.titleSmall)
+                    detected.forEach { source ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("$source →", Modifier.weight(1f))
+                            Box {
+                                TextButton(onClick = { mappingMenu = source }) {
+                                    Text(mappings[source] ?: source)
+                                }
+                                DropdownMenu(
+                                    expanded = mappingMenu == source,
+                                    onDismissRequest = { mappingMenu = null }
+                                ) {
+                                    categories.forEach { target ->
+                                        DropdownMenuItem(text = { Text(target) }, onClick = {
+                                            mappings = mappings + (source to target)
+                                            mappingMenu = null
+                                        })
+                                    }
+                                    DropdownMenuItem(text = { Text("Créer « $source »") }, onClick = {
+                                        mappings = mappings + (source to source)
+                                        mappingMenu = null
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("Playlist par défaut (vidéos sans catégorie)", style = MaterialTheme.typography.titleSmall)
+                categories.forEach { cat ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { defaultCategory = cat },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(defaultCategory == cat, { defaultCategory = cat })
+                        Text(cat)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(replace, { replace = it })
+                    Text("Remplacer les vidéos de la bibliothèque (playlists et JSON conservés)")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(mappings, defaultCategory, replace) }) {
+                Text("Importer")
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Plus tard") } }
+    )
+}
+
+@Composable
+private fun EditItemDialog(
+    item: InstagramLibraryItem,
+    categories: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (InstagramLibraryItem) -> Unit,
+    onDelete: () -> Unit
+) {
+    var title by remember(item.shortcode) { mutableStateOf(item.title) }
+    var description by remember(item.shortcode) { mutableStateOf(item.displayDescription) }
+    var author by remember(item.shortcode) { mutableStateOf(item.author) }
+    var notes by remember(item.shortcode) { mutableStateOf(item.notes) }
+    var tags by remember(item.shortcode) { mutableStateOf(item.tags.joinToString(", ")) }
+    var cats by remember(item.shortcode) { mutableStateOf(item.categories.toSet()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Retirer de la bibliothèque ?") },
+            text = {
+                Text(
+                    "Cette vidéo quittera la bibliothèque et tes playlists. " +
+                        "Tes fichiers JSON originaux resteront intacts et tu pourras la réimporter."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Retirer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Annuler") }
+            }
+        )
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Classer et décrire") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    if (item.isLocal) "Vidéo locale" else "Publication Instagram",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(title, { title = it }, label = { Text("Titre") },
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    description, { description = it },
+                    label = { Text("Description (ce qu'on apprend)") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3
+                )
+                OutlinedTextField(author, { author = it }, label = { Text("Auteur") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Text("Playlists / catégories", style = MaterialTheme.typography.titleSmall)
+                categories.forEach { cat ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            cats = if (cat in cats) cats - cat else cats + cat
+                        },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(cat in cats, { checked ->
+                            cats = if (checked) cats + cat else cats - cat
+                        })
+                        Text(cat)
+                    }
+                }
+                OutlinedTextField(notes, { notes = it }, label = { Text("Note personnelle") },
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    tags, { tags = it },
+                    label = { Text("Tags séparés par des virgules") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(onClick = { confirmDelete = true }) {
+                    Text("Retirer de la bibliothèque")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    item.copy(
+                        title = title.trim(),
+                        description = description.trim(),
+                        author = author.trim().removePrefix("@"),
+                        notes = notes,
+                        tags = tags.split(",").map(String::trim).filter(String::isNotBlank),
+                        categories = cats.toList()
+                            .ifEmpty { listOf(InstagramLibraryDb.DEFAULT_CATEGORY) }
+                    )
+                )
+            }) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+    )
 }

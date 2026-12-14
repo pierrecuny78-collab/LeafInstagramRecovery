@@ -32,14 +32,28 @@ L'export Instagram des éléments enregistrés fournit principalement des liens 
 GitHub Actions construit l'APK de débogage à chaque push sur `main`. Ouvrir l'exécution terminée, puis télécharger l'artefact `LeafInstagramRecovery-0.5.0-debug` dans la section Artifacts.
 
 
-## Bibliothèque de liens Instagram (branche de développement)
+## Bibliothèque de savoir en vidéo (branche de développement)
 
-La branche `feature/instagram-json-library` ajoute un écran dédié accessible depuis « Bibliothèque Reels » :
-- Analyse récursive des objets et tableaux JSON, extraction des liens `/reel/`, `/reels/`, `/p/`, `/tv/` et des shortcodes.
-- Aperçu d'import, fusion ou remplacement, catégories, recherche sans accents, favoris, état vu, notes et tags.
-- Stockage SQLite local et export JSON réimportable.
-- Lecteur WebView à la demande utilisant l'URL officielle `/embed/`; aucun téléchargement ni réhébergement des vidéos.
+La branche `feature/instagram-json-library` ajoute un écran « Bibliothèque Reels » pensé comme une grande bibliothèque personnelle, inspirée de Wikipédia pour la recherche et d'Instagram pour le défilement — sans retourner dans Instagram :
 
-Un fichier d'essai est disponible dans `docs/exemples/import-instagram-demo.json`. Les tests unitaires couvrent les variantes de clés, les doublons, les liens invalides, la recherche accentuée et 10 000 entrées.
+- **Barre de recherche avancée tout en haut** : lettre, mot, catégorie, auteur, tag ou titre, avec suggestions immédiates. La recherche porte uniquement sur la bibliothèque locale, jamais sur tout Instagram en direct.
+- **Playlists / catégories modifiables librement** : créer, renommer, supprimer, classer une vidéo dans plusieurs playlists, favoris, déjà vu, notes, tags.
+- **Description sous chaque vidéo**, modifiable, pour enrichir le savoir ; à défaut, la légende du JSON est affichée.
+- **Mode défilement vertical plein écran** comme Instagram, à partir d'une recherche ou d'une catégorie, avec un seul lecteur actif ; lecture **aléatoire** dans toute la bibliothèque ou le filtre courant.
+- **Vidéos locales** ajoutées manuellement dans la même bibliothèque, copiées dans le stockage privé de l'APK, lecture intégrée, distinction discrète Instagram/local.
+- Analyse récursive des JSON (liens `/reel/`, `/reels/`, `/p/`, `/tv/`, shortcodes, structures imbriquées), aperçu d'import multi-fichiers, correspondances de catégories, fusion sans perte ou remplacement, export JSON réimportable sans perte du classement personnel.
+- Lecteur WebView à la demande utilisant l'URL officielle `/embed/`; aucun téléchargement, scraping ni réhébergement des vidéos Instagram.
 
-**Limites :** l'embed dépend de la disponibilité du contenu et des règles Instagram. Les publications privées, supprimées, restreintes ou exigeant une authentification peuvent ne pas être lisibles. L'embed ne constitue pas une sauvegarde vidéo hors ligne.
+### JSON originaux intacts (page Paramètres)
+
+Le but est de pouvoir déposer par exemple **un an complet d'Instagram en JSON** :
+
+1. Le fichier externe choisi n'est **jamais modifié**.
+2. Une **copie exacte et immuable** est conservée dans le stockage privé de l'APK, nommée par son empreinte SHA-256.
+3. La page **Paramètres** liste les JSON enregistrés : nom, taille, date de dépôt, nombre de vidéos détectées, empreinte, état d'intégrité.
+4. Modifier, renommer ou supprimer une playlist ne touche **jamais** les JSON originaux : la bibliothèque modifiable et les originaux sont deux couches séparées.
+5. Actions distinctes et explicites : vérifier l'original (empreinte), réanalyser/réimporter depuis la copie, retirer ses vidéos de la bibliothèque (original conservé), ou supprimer la copie enregistrée dans l'APK (fichier externe intact).
+
+Un fichier d'essai est disponible dans `docs/exemples/import-instagram-demo.json`. Les tests unitaires couvrent les variantes de clés, les doublons, les liens invalides (Instagram et non-Instagram), l'export/réimport sans perte, la fusion sans écrasement, la recherche avancée, le registre JSON immuable et 10 000 entrées.
+
+**Limites :** l'embed dépend de la disponibilité du contenu et des règles Instagram. Les publications privées, supprimées, restreintes ou exigeant une authentification peuvent ne pas être lisibles, et la lecture Instagram demande une connexion. L'embed ne constitue pas une sauvegarde vidéo hors ligne. La signature Release stable reste à mettre en place avant installation par-dessus une APK existante ; ne pas désinstaller l'application pour tester, les données locales seraient perdues.
