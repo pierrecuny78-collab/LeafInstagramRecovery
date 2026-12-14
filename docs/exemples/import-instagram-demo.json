@@ -1,0 +1,35 @@
+{
+  "saved_items": [
+    {
+      "title": "Séance de musculation",
+      "caption": "Exemple fictif pour tester les légendes et les accents.",
+      "owner": { "username": "leaf_demo" },
+      "collection": "Sport",
+      "created_at": "2026-10-12T10:30:00Z",
+      "tags": ["muscu", "entrainement"],
+      "media": { "url": "https://www.instagram.com/reel/C0FFEE12345/" }
+    },
+    {
+      "name": "Recette rapide",
+      "text": "Une recette de démonstration.",
+      "author": "cuisine_demo",
+      "folder": "Cuisine",
+      "href": "https://www.instagram.com/p/AbCdEf12345/"
+    },
+    {
+      "shortcode": "ZXcvBNm9876",
+      "title": "Code seul",
+      "category": "À classer"
+    },
+    {
+      "permalink": "https://www.instagram.com/tv/QwErTy12345/",
+      "username": "video_demo"
+    },
+    {
+      "url": "https://www.instagram.com/reel/C0FFEE12345/"
+    },
+    {
+      "url": "https://example.com/not-instagram"
+    }
+  ]
+}
