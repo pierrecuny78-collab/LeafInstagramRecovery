@@ -249,7 +249,7 @@ class MainActivity : ComponentActivity() {
                         dismissButton = { TextButton(onClick = { showNewCategory = false }) { Text("Annuler") } }
                     )
                 }
-                Scaffold(topBar = { TopAppBar(title = { Text("LeafInstagramRecovery") }, actions = { TextButton(onClick = { showSettings = true }) { Text("Réglages") } }) }) { padding ->
+                Scaffold(topBar = { TopAppBar(title = { Text("LeafInstagramRecovery") }, actions = { TextButton(onClick = { startActivity(Intent(this@MainActivity, InstagramLibraryActivity::class.java)) }) { Text("Bibliothèque Reels") }; TextButton(onClick = { showSettings = true }) { Text("Réglages") } }) }) { padding ->
                     LazyColumn(
                         Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
