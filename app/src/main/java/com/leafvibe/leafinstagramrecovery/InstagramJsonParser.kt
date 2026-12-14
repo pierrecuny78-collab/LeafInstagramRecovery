@@ -65,7 +65,12 @@ object InstagramJsonParser {
             while (keys.hasNext()) {
                 val key = keys.next()
                 val normalized = keyName(key)
-                for ((field, names) in aliases) if (normalized in names) result[field] = obj.opt(key)
+                for ((field, names) in aliases) if (normalized in names) {
+                    val raw = obj.opt(key)
+                    result[field] = if (field == "author" && raw is JSONObject) {
+                        raw.optString("username").ifBlank { raw.optString("name") }.ifBlank { raw.optString("full_name") }
+                    } else raw
+                }
             }
             return result
         }
