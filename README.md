@@ -2,7 +2,7 @@
 
 Bibliothèque Android hors ligne pour importer, préserver et organiser les médias et métadonnées que l'utilisateur possède ou peut légalement consulter.
 
-## Fonctionnalités de la version 0.5.0
+## Fonctionnalités de la version 0.6.0
 - Import d'une archive ZIP d'export Instagram.
 - Archivage local des catalogues `saved_posts.json`, `saved_collections.json` et `saved_music.json`.
 - Import des 448 noms de collections Instagram comme catégories modifiables (les publications ne sont pas automatiquement reliées à une collection si l'export ne fournit pas cette relation).
