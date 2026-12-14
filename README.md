@@ -30,3 +30,16 @@ L'export Instagram des éléments enregistrés fournit principalement des liens 
 
 ## Compilation
 GitHub Actions construit l'APK de débogage à chaque push sur `main`. Ouvrir l'exécution terminée, puis télécharger l'artefact `LeafInstagramRecovery-0.5.0-debug` dans la section Artifacts.
+
+
+## Bibliothèque de liens Instagram (branche de développement)
+
+La branche `feature/instagram-json-library` ajoute un écran dédié accessible depuis « Bibliothèque Reels » :
+- Analyse récursive des objets et tableaux JSON, extraction des liens `/reel/`, `/reels/`, `/p/`, `/tv/` et des shortcodes.
+- Aperçu d'import, fusion ou remplacement, catégories, recherche sans accents, favoris, état vu, notes et tags.
+- Stockage SQLite local et export JSON réimportable.
+- Lecteur WebView à la demande utilisant l'URL officielle `/embed/`; aucun téléchargement ni réhébergement des vidéos.
+
+Un fichier d'essai est disponible dans `docs/exemples/import-instagram-demo.json`. Les tests unitaires couvrent les variantes de clés, les doublons, les liens invalides, la recherche accentuée et 10 000 entrées.
+
+**Limites :** l'embed dépend de la disponibilité du contenu et des règles Instagram. Les publications privées, supprimées, restreintes ou exigeant une authentification peuvent ne pas être lisibles. L'embed ne constitue pas une sauvegarde vidéo hors ligne.
