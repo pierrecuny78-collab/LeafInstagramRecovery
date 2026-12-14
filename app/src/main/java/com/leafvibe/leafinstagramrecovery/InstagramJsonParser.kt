@@ -31,7 +31,7 @@ data class InstagramImportPreview(
 )
 
 object InstagramJsonParser {
-    private val urlPattern = Regex("""https?://(?:www\\.)?instagram\\.com/(reel|reels|p|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("https?://(?:www\\.)?instagram\\.com/(reel|reels|p|tv)/([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
     private val shortcodePattern = Regex("""^[A-Za-z0-9_-]{5,20}$""")
     private val aliases = mapOf(
         "title" to setOf("title","name","nom","titre"),
@@ -48,7 +48,8 @@ object InstagramJsonParser {
     fun parse(json: String, defaultCategory: String = "À classer"): InstagramImportPreview {
         val root = JSONTokener(json).nextValue()
         val found = LinkedHashMap<String, InstagramLibraryItem>()
-        var invalid = 0\n        var duplicates = 0
+        var invalid = 0
+        var duplicates = 0
 
         fun text(value: Any?): String = when (value) {
             null, JSONObject.NULL -> ""
@@ -114,7 +115,8 @@ object InstagramJsonParser {
                             categories = cats
                         )
                         val previous = found[key]
-                        if (previous != null) duplicates++\n                        found[key] = if (previous == null) item else previous.copy(
+                        if (previous != null) duplicates++
+                        found[key] = if (previous == null) item else previous.copy(
                             title = previous.title.ifBlank { item.title },
                             caption = previous.caption.ifBlank { item.caption },
                             author = previous.author.ifBlank { item.author },
