@@ -86,6 +86,8 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
     var preview by remember { mutableStateOf<InstagramImportPreview?>(null) }
     var importReplace by remember { mutableStateOf(false) }
     var defaultCategory by remember { mutableStateOf("À classer") }
+    var categoryMappings by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
+    var mappingMenu by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<InstagramLibraryItem?>(null) }
@@ -107,6 +109,7 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
                     }
                     val parsed=withContext(Dispatchers.Default) { InstagramJsonParser.parse(raw,defaultCategory) }
                     val already=entries.map { it.shortcode.lowercase() }.toSet()
+                    categoryMappings=parsed.detectedCategories.associateWith { source -> categories.firstOrNull { it.equals(source,true) } ?: source }
                     preview=parsed.copy(duplicateCount=parsed.duplicateCount + parsed.entries.count { it.shortcode.lowercase() in already })
                 } catch(e:Exception) { status="Import impossible : ${e.message ?: "JSON invalide"}" }
                 finally { busy=false }
@@ -138,7 +141,19 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("${preview!!.entries.size} publication(s) détectée(s)")
                 Text("${preview!!.duplicateCount} doublon(s) dans le fichier • ${preview!!.invalidCount} lien(s) Instagram invalide(s)")
-                Text("Catégories : ${preview!!.detectedCategories.joinToString().ifBlank { "Aucune" }}")
+                Text("Correspondance des catégories du JSON")
+                preview!!.detectedCategories.forEach { source ->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                        Text("$source →",Modifier.weight(1f))
+                        Box {
+                            TextButton(onClick={mappingMenu=source}) { Text(categoryMappings[source] ?: source) }
+                            DropdownMenu(expanded=mappingMenu==source,onDismissRequest={mappingMenu=null}) {
+                                categories.forEach { target -> DropdownMenuItem(text={Text(target)},onClick={categoryMappings=categoryMappings+(source to target);mappingMenu=null}) }
+                                DropdownMenuItem(text={Text("Créer « $source »")},onClick={categoryMappings=categoryMappings+(source to source);mappingMenu=null})
+                            }
+                        }
+                    }
+                }
                 Row { Checkbox(importReplace,{importReplace=it}); Text("Remplacer la bibliothèque existante") }
                 Text("Catégorie par défaut")
                 categories.forEach { cat -> Row(Modifier.clickable { defaultCategory=cat }) { RadioButton(defaultCategory==cat,{defaultCategory=cat}); Text(cat) } }
@@ -146,7 +161,7 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
         },
         confirmButton={ TextButton(onClick={
             val data=preview!!.entries.map { item ->
-                val cats=item.categories.map { source -> categories.firstOrNull { it.equals(source,true) } ?: source }
+                val cats=item.categories.map { source -> categoryMappings[source] ?: source }
                     .ifEmpty { listOf(defaultCategory) }
                 item.copy(categories=cats)
             }
