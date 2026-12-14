@@ -34,6 +34,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -90,6 +95,7 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
     var mappingMenu by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var importJob by remember { mutableStateOf<Job?>(null) }
     var editing by remember { mutableStateOf<InstagramLibraryItem?>(null) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var bulkMenu by remember { mutableStateOf(false) }
@@ -98,21 +104,23 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
     val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null) {
             busy=true
-            (context as? ComponentActivity)?.lifecycleScope?.launch {
+            importJob=(context as? ComponentActivity)?.lifecycleScope?.launch {
                 try {
                     val raw=withContext(Dispatchers.IO) {
+                        val taskContext=currentCoroutineContext()
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             val out=ByteArrayOutputStream(); val buffer=ByteArray(64*1024); var total=0
-                            while(true) { val n=input.read(buffer); if(n<0) break; total+=n; require(total<=64*1024*1024) { "Fichier supérieur à 64 Mo." }; out.write(buffer,0,n) }
+                            while(true) { taskContext.ensureActive(); val n=input.read(buffer); if(n<0) break; total+=n; require(total<=64*1024*1024) { "Fichier supérieur à 64 Mo." }; out.write(buffer,0,n) }
                             out.toString(Charsets.UTF_8.name())
                         } ?: error("Fichier illisible.")
                     }
-                    val parsed=withContext(Dispatchers.Default) { InstagramJsonParser.parse(raw,defaultCategory) }
+                    val parsed=withContext(Dispatchers.Default) { InstagramJsonParser.parse(raw,defaultCategory) { !isActive } }
                     val already=entries.map { it.shortcode.lowercase() }.toSet()
                     categoryMappings=parsed.detectedCategories.associateWith { source -> categories.firstOrNull { it.equals(source,true) } ?: source }
                     preview=parsed.copy(duplicateCount=parsed.duplicateCount + parsed.entries.count { it.shortcode.lowercase() in already })
-                } catch(e:Exception) { status="Import impossible : ${e.message ?: "JSON invalide"}" }
-                finally { busy=false }
+                } catch(e:CancellationException) { status="Import annulé." }
+                  catch(e:Exception) { status="Import impossible : ${e.message ?: "JSON invalide"}" }
+                finally { busy=false; importJob=null }
             }
         }
     }
@@ -213,6 +221,11 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
         TextButton(onClick={importPicker.launch(arrayOf("application/json","text/plain","*/*"))},enabled=!busy) { Text("Importer JSON") }
     })}) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            if(busy) item {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text("Analyse du fichier en arrière-plan…")
+                OutlinedButton(onClick={importJob?.cancel()},modifier=Modifier.fillMaxWidth()) { Text("Annuler l'import") }
+            }
             item { OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Rechercher titre, légende, auteur, tags…")},leadingIcon={Icon(Icons.Default.Search,null)}) }
             item { Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected=favoritesOnly,onClick={favoritesOnly=!favoritesOnly},label={Text("Favoris")})
