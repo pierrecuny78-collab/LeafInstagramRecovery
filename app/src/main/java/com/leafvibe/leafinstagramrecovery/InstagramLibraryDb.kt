@@ -48,16 +48,30 @@ class InstagramLibraryDb(context: Context) : SQLiteOpenHelper(context, "instagra
         try {
             if (replace) db.delete("entries", null, null)
             items.forEach { item ->
+                var finalTags=item.tags
+                var finalCategories=item.categories
+                var finalNotes=item.notes
+                var finalFavorite=item.favorite
+                var finalWatched=item.watched
+                val existing = db.query("entries", arrayOf("tags","categories","notes","favorite","watched"), "shortcode=?", arrayOf(item.shortcode), null,null,null).use { cursor ->
+                    if(cursor.moveToFirst()) {
+                        finalTags=(decode(cursor.getString(0))+item.tags).distinct()
+                        finalCategories=(decode(cursor.getString(1))+item.categories).distinct()
+                        finalNotes=item.notes.ifBlank { cursor.getString(2) }
+                        finalFavorite=item.favorite || cursor.getInt(3)==1
+                        finalWatched=item.watched || cursor.getInt(4)==1
+                        true
+                    } else false
+                }
                 val values = ContentValues().apply {
                     put("shortcode",item.shortcode); put("permalink",item.permalink); put("media_type",item.mediaType)
                     put("title",item.title); put("caption",item.caption); put("author",item.author); put("created_at",item.createdAt)
-                    put("tags",encode(item.tags)); put("thumbnail",item.thumbnail); put("categories",encode(item.categories))
-                    put("notes",item.notes); put("favorite",if(item.favorite) 1 else 0); put("watched",if(item.watched) 1 else 0)
+                    put("tags",encode(finalTags)); put("thumbnail",item.thumbnail); put("categories",encode(finalCategories))
+                    put("notes",finalNotes); put("favorite",if(finalFavorite) 1 else 0); put("watched",if(finalWatched) 1 else 0)
                 }
-                val existing = db.query("entries", arrayOf("shortcode"), "shortcode=?", arrayOf(item.shortcode), null,null,null).use { it.moveToFirst() }
                 db.insertWithOnConflict("entries", null, values, SQLiteDatabase.CONFLICT_REPLACE)
                 if (!existing) inserted++
-                item.categories.forEach { insertCategory(db, it) }
+                finalCategories.forEach { insertCategory(db, it) }
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
