@@ -15,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -79,6 +82,7 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
     var favoritesOnly by remember { mutableStateOf(false) }
     var watchedFilter by remember { mutableStateOf("Tous") }
     var sort by remember { mutableStateOf("Récents") }
+    var sortMenu by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<InstagramImportPreview?>(null) }
     var importReplace by remember { mutableStateOf(false) }
     var defaultCategory by remember { mutableStateOf("À classer") }
@@ -120,11 +124,11 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
         (watchedFilter=="Tous" || (watchedFilter=="Vus" && item.watched) || (watchedFilter=="À voir" && !item.watched)) &&
         (normalizedQuery.isBlank() || InstagramJsonParser.normalizeForSearch(listOf(item.title,item.caption,item.author,item.notes,item.categories.joinToString(" "),item.tags.joinToString(" ")).joinToString(" ")).contains(normalizedQuery))
     }.let { list -> when(sort) {
-        "Anciens" -> list.sortedBy { it.createdAt }
+        "Anciens" -> list.reversed()
         "Titre" -> list.sortedBy { it.title.lowercase() }
         "Auteur" -> list.sortedBy { it.author.lowercase() }
         "Favoris" -> list.sortedByDescending { it.favorite }
-        else -> list.reversed()
+        else -> list
     } }
 
     if(preview!=null) AlertDialog(
@@ -177,8 +181,10 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
             OutlinedTextField(categoryName,{categoryName=it},label={Text("Nouvelle catégorie")})
             Button(onClick={if(categoryName.isNotBlank()) { db.createCategory(categoryName); categoryName=""; refresh() }}) { Text("Créer") }
             categories.filter { it!="À classer" }.forEach { cat ->
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                    Text(cat,Modifier.weight(1f))
+                var renamed by remember(cat) { mutableStateOf(cat) }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    OutlinedTextField(renamed,{renamed=it},Modifier.weight(1f),singleLine=true)
+                    TextButton(onClick={ if(renamed.isNotBlank() && renamed!=cat) { db.renameCategory(cat,renamed.trim()); refresh() } }) { Text("Renommer") }
                     TextButton(onClick={db.deleteCategory(cat);refresh()}) { Text("Supprimer") }
                 }
             }
@@ -198,12 +204,21 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
                 FilterChip(selected=watchedFilter=="Vus",onClick={watchedFilter=if(watchedFilter=="Vus") "Tous" else "Vus"},label={Text("Déjà vus")})
                 FilterChip(selected=watchedFilter=="À voir",onClick={watchedFilter=if(watchedFilter=="À voir") "Tous" else "À voir"},label={Text("À voir")})
             } }
-            item { Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected=selectedCategory=="Toutes",onClick={selectedCategory="Toutes"},label={Text("Toutes (${entries.size})")})
                 categories.forEach { cat -> FilterChip(selected=selectedCategory==cat,onClick={selectedCategory=if(selectedCategory==cat) "Toutes" else cat},label={Text("$cat (${entries.count { cat in it.categories }})")}) }
             } }
             item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                 Text("${visible.size} publication(s)")
                 Row {
+                    Box {
+                        TextButton(onClick={sortMenu=true}) { Text("Trier : $sort") }
+                        DropdownMenu(expanded=sortMenu,onDismissRequest={sortMenu=false}) {
+                            listOf("Récents","Anciens","Titre","Auteur","Favoris").forEach { option ->
+                                DropdownMenuItem(text={Text(option)},onClick={sort=option;sortMenu=false})
+                            }
+                        }
+                    }
                     TextButton(onClick={manageCategories=true}) { Text("Catégories") }
                     TextButton(onClick={exportPicker.launch("LeafInstagramRecovery-bibliotheque.json")},enabled=entries.isNotEmpty()) { Text("Exporter JSON") }
                 }
@@ -226,6 +241,7 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
             items(visible,key={it.shortcode}) { item ->
                 Card {
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        if(item.thumbnail.isNotBlank()) AsyncImage(model=item.thumbnail,contentDescription=null,modifier=Modifier.fillMaxWidth().height(170.dp))
                         Row(horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) {
                             Text(item.title.ifBlank { "Publication Instagram" },Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                             Checkbox(item.shortcode in selected,{selected=if(it) selected+item.shortcode else selected-item.shortcode})
