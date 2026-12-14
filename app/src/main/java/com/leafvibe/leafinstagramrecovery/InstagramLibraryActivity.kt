@@ -40,12 +40,19 @@ class InstagramLibraryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         db=InstagramLibraryDb(this)
-        setContent { MaterialTheme { InstagramLibraryScreen(db, ::openEmbed, ::exportLibrary) } }
-    }
-    private fun openEmbed(item: InstagramLibraryItem) {
-        setContent { MaterialTheme { InstagramPlayerScreen(item, onClose={ finish() }, onOpenExternal={
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.permalink)))
-        }) } }
+        setContent {
+            MaterialTheme {
+                var playing by remember { mutableStateOf<InstagramLibraryItem?>(null) }
+                if (playing != null) {
+                    val current = playing!!
+                    InstagramPlayerScreen(current, onClose={ playing=null }, onOpenExternal={
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(current.permalink)))
+                    })
+                } else {
+                    InstagramLibraryScreen(db, { playing=it }, ::exportLibrary)
+                }
+            }
+        }
     }
     private fun exportLibrary(uri: Uri, done: (String)->Unit) {
         lifecycleScope.launch {
@@ -94,7 +101,9 @@ private fun InstagramLibraryScreen(db: InstagramLibraryDb, play: (InstagramLibra
                             out.toString(Charsets.UTF_8.name())
                         } ?: error("Fichier illisible.")
                     }
-                    preview=withContext(Dispatchers.Default) { InstagramJsonParser.parse(raw,defaultCategory) }
+                    val parsed=withContext(Dispatchers.Default) { InstagramJsonParser.parse(raw,defaultCategory) }
+                    val already=entries.map { it.shortcode.lowercase() }.toSet()
+                    preview=parsed.copy(duplicateCount=parsed.duplicateCount + parsed.entries.count { it.shortcode.lowercase() in already })
                 } catch(e:Exception) { status="Import impossible : ${e.message ?: "JSON invalide"}" }
                 finally { busy=false }
             }
