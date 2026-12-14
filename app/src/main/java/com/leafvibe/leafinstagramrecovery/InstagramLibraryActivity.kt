@@ -48,8 +48,16 @@ class InstagramLibraryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         db=InstagramLibraryDb(this)
+        val themeChoice=getSharedPreferences("leaf_recovery",MODE_PRIVATE).getString("theme_choice","Violet") ?: "Violet"
+        val libraryColors=when(themeChoice) {
+            "Océan" -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF006A75),secondary=androidx.compose.ui.graphics.Color(0xFF4B6268),background=androidx.compose.ui.graphics.Color(0xFFF2FAFB),surface=androidx.compose.ui.graphics.Color(0xFFF2FAFB))
+            "Forêt" -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF386A45),secondary=androidx.compose.ui.graphics.Color(0xFF52634F),background=androidx.compose.ui.graphics.Color(0xFFF4F8F1),surface=androidx.compose.ui.graphics.Color(0xFFF4F8F1))
+            "Sombre" -> darkColorScheme(primary=androidx.compose.ui.graphics.Color(0xFFD0BCFF))
+            "Rose" -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF985477),secondary=androidx.compose.ui.graphics.Color(0xFF765568),background=androidx.compose.ui.graphics.Color(0xFFFFF7FA),surface=androidx.compose.ui.graphics.Color(0xFFFFF7FA))
+            else -> lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF6750A4),secondary=androidx.compose.ui.graphics.Color(0xFF625B71),background=androidx.compose.ui.graphics.Color(0xFFFFF7FF),surface=androidx.compose.ui.graphics.Color(0xFFFFF7FF))
+        }
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme=libraryColors) {
                 var playing by remember { mutableStateOf<InstagramLibraryItem?>(null) }
                 if (playing != null) {
                     val current = playing!!
