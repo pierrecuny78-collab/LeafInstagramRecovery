@@ -97,7 +97,7 @@ object InstagramJsonParser {
                             candidates += match.groupValues[1].lowercase(Locale.ROOT) to match.groupValues[2]
                         }
                     }
-                    candidates.forEach { (type, code) ->
+                    candidates.distinctBy { it.second.lowercase(Locale.ROOT) }.forEach { (type, code) ->
                         val canonicalType = when (type) { "reels" -> "reel"; else -> type }
                         val key = code.lowercase(Locale.ROOT)
                         val cats = strings(local["category"]).ifEmpty { listOf(defaultCategory) }.distinct()
