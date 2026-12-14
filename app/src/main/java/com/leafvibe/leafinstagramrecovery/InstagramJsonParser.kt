@@ -48,7 +48,7 @@ object InstagramJsonParser {
     fun parse(json: String, defaultCategory: String = "À classer"): InstagramImportPreview {
         val root = JSONTokener(json).nextValue()
         val found = LinkedHashMap<String, InstagramLibraryItem>()
-        var invalid = 0
+        var invalid = 0\n        var duplicates = 0
 
         fun text(value: Any?): String = when (value) {
             null, JSONObject.NULL -> ""
@@ -114,7 +114,7 @@ object InstagramJsonParser {
                             categories = cats
                         )
                         val previous = found[key]
-                        found[key] = if (previous == null) item else previous.copy(
+                        if (previous != null) duplicates++\n                        found[key] = if (previous == null) item else previous.copy(
                             title = previous.title.ifBlank { item.title },
                             caption = previous.caption.ifBlank { item.caption },
                             author = previous.author.ifBlank { item.author },
@@ -147,7 +147,7 @@ object InstagramJsonParser {
         val items = found.values.toList()
         return InstagramImportPreview(
             entries = items,
-            duplicateCount = 0,
+            duplicateCount = duplicates,
             invalidCount = invalid,
             detectedCategories = items.flatMap { it.categories }.distinct().sorted()
         )
