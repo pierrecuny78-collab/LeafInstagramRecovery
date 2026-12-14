@@ -6,6 +6,7 @@ import org.json.JSONTokener
 import java.net.URI
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.CancellationException
 
 data class InstagramLibraryItem(
     val shortcode: String,
@@ -45,7 +46,7 @@ object InstagramJsonParser {
         "shortcode" to setOf("shortcode","code","media_code")
     )
 
-    fun parse(json: String, defaultCategory: String = "À classer"): InstagramImportPreview {
+    fun parse(json: String, defaultCategory: String = "À classer", cancelled: () -> Boolean = { false }): InstagramImportPreview {
         val root = JSONTokener(json).nextValue()
         val found = LinkedHashMap<String, InstagramLibraryItem>()
         var invalid = 0
@@ -80,12 +81,14 @@ object InstagramJsonParser {
             else -> emptyList()
         }
         fun walk(value: Any?, inherited: Map<String, Any?> = emptyMap()) {
+            if (cancelled()) throw CancellationException("Import annulé")
             when (value) {
                 is JSONObject -> {
                     val local = inherited + values(value)
                     val candidates = mutableListOf<Pair<String, String>>()
                     val keys = value.keys()
                     while (keys.hasNext()) {
+                        if (cancelled()) throw CancellationException("Import annulé")
                         val key = keys.next()
                         val raw = text(value.opt(key))
                         if (raw.isBlank()) continue
