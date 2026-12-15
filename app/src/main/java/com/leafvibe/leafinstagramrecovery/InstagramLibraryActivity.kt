@@ -992,6 +992,7 @@ private fun feedTitle(search: String, category: String): String = when {
 
 // ---------------------------------------------------------------------- défilement vertical
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CategoryRow(
     categories: List<String>,
