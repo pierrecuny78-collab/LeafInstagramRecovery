@@ -1168,8 +1168,9 @@ private fun FeedScreen(
 }
 
 @Composable
-private fun VideoPlayer(item: InstagramLibraryItem) {
-    if (item.isLocal) LocalVideoPlayer(item, autoplayLocalVideos) else InstagramEmbedPlayer(item)
+private fun VideoPlayer(item: InstagramLibraryItem, autoplayLocalVideos: Boolean) {
+    if (item.isLocal) LocalVideoPlayer(item, autoplayLocalVideos)
+    else InstagramEmbedPlayer(item)
 }
 
 @Composable
@@ -1432,14 +1433,7 @@ private fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Paramètres") },
-                navigationIcon = {
-                    if (showBack) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.Default.ArrowBack, "Retour")
-                        }
-                    }
-                }
+                title = { Text("Ajouts & Paramètres") }
             )
         }
     ) { padding ->
@@ -1651,7 +1645,7 @@ private fun SettingsScreen(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    LibraryPage.entries.forEach { page ->
+                    LibraryPage.values().forEach { page ->
                         FilterChip(
                             selected = preferences.defaultPage == page,
                             onClick = {
@@ -1667,7 +1661,7 @@ private fun SettingsScreen(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    GridDensity.entries.forEach { density ->
+                    GridDensity.values().forEach { density ->
                         FilterChip(
                             selected = preferences.gridDensity == density,
                             onClick = {
@@ -1683,7 +1677,7 @@ private fun SettingsScreen(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FeedOrder.entries.forEach { order ->
+                    FeedOrder.values().forEach { order ->
                         FilterChip(
                             selected = preferences.feedOrder == order,
                             onClick = {
@@ -1699,7 +1693,7 @@ private fun SettingsScreen(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    RotationMode.entries.forEach { mode ->
+                    RotationMode.values().forEach { mode ->
                         FilterChip(
                             selected = preferences.rotationMode == mode,
                             onClick = {

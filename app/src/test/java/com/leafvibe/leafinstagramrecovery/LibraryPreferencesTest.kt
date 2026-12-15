@@ -11,7 +11,7 @@ class LibraryPreferencesTest {
     fun defaultsOpenLibrary() {
         val prefs = LibraryPreferences()
         assertEquals(LibraryPage.BIBLIOTHEQUE, prefs.defaultPage)
-        assertEquals(3, LibraryPage.entries.size)
+        assertEquals(3, LibraryPage.values().size)
     }
 
     @Test

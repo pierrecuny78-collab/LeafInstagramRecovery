@@ -8,7 +8,7 @@ enum class LibraryPage(val label: String) {
 
     companion object {
         fun fromName(name: String?): LibraryPage =
-            entries.firstOrNull { it.name == name } ?: BIBLIOTHEQUE
+            values().firstOrNull { it.name == name } ?: BIBLIOTHEQUE
     }
 }
 
@@ -19,7 +19,7 @@ enum class GridDensity(val label: String, val columnDelta: Int) {
 
     companion object {
         fun fromName(name: String?): GridDensity =
-            entries.firstOrNull { it.name == name } ?: NORMALE
+            values().firstOrNull { it.name == name } ?: NORMALE
     }
 }
 
@@ -31,7 +31,7 @@ enum class FeedOrder(val label: String) {
 
     companion object {
         fun fromName(name: String?): FeedOrder =
-            entries.firstOrNull { it.name == name } ?: RECENTS
+            values().firstOrNull { it.name == name } ?: RECENTS
     }
 }
 
@@ -42,7 +42,7 @@ enum class RotationMode(val label: String) {
 
     companion object {
         fun fromName(name: String?): RotationMode =
-            entries.firstOrNull { it.name == name } ?: SYSTEME
+            values().firstOrNull { it.name == name } ?: SYSTEME
     }
 }
 
