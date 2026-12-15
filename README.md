@@ -73,4 +73,6 @@ Navigation basse en trois pages, inspirée des grandes plateformes vidéo sans c
 2. **Accueil** : défilement vertical plein écran ; toutes les catégories sont en haut, un toucher sur une catégorie filtre immédiatement le flux à scroller (« Tout » par défaut).
 3. **Ajouts** : dépôt et gestion des JSON originaux intacts, vidéos locales, playlists, classement en masse, export, anciens outils et paramètres d'interface persistés (thème, page d'ouverture, densité de grille, titre/auteur sur les tuiles, description en défilement, ordre du flux Accueil, rotation, lecture automatique locale).
 
-L'icône de l'application n'est pas modifiée par cette version : le manifest ne déclare toujours aucune icône personnalisée, donc l'icône par défaut déjà installée chez l'utilisateur est conservée telle quelle.
+### Version 0.9.1 — icône Leaf
+
+Icône adaptive Leaf dédiée : feuille verte et bouton lecture dans un cadre de reel rose, sur fond sombre violet. Déclarée via `android:icon` et `android:roundIcon` (`@mipmap/ic_launcher`, `@mipmap/ic_launcher_round`), avec variante monochrome pour les icônes thématiques Android.
