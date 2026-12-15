@@ -1,6 +1,7 @@
 package com.leafvibe.leafinstagramrecovery
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -49,7 +50,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
@@ -68,6 +72,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -134,8 +141,16 @@ class InstagramLibraryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         db = InstagramLibraryDb(this)
         jsonStore = JsonSourceStore(File(filesDir, "json_originals"))
-        val themeChoice = getSharedPreferences("leaf_recovery", MODE_PRIVATE)
-            .getString("theme_choice", "Violet") ?: "Violet"
+        val sharedPrefs = getSharedPreferences("leaf_recovery", MODE_PRIVATE)
+        val themeChoice = sharedPrefs.getString("theme_choice", "Violet") ?: "Violet"
+        val initialPreferences = LibraryPreferences.fromMap(
+            LibraryPreferences().toMap().keys.associateWith { sharedPrefs.getString(it, null) }
+        )
+        requestedOrientation = when (initialPreferences.rotationMode) {
+            RotationMode.SYSTEME -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            RotationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            RotationMode.PAYSAGE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
         val colors = when (themeChoice) {
             "Océan" -> lightColorScheme(
                 primary = Color(0xFF006A75), secondary = Color(0xFF4B6268),
@@ -157,7 +172,7 @@ class InstagramLibraryActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme(colorScheme = colors) {
-                LibraryApp(db, jsonStore, ::exportLibrary, ::openExternal)
+                LibraryApp(db, jsonStore, initialPreferences, ::exportLibrary, ::openExternal)
             }
         }
     }
@@ -188,23 +203,42 @@ private data class PendingImport(
     val alreadyDeposited: Boolean
 )
 
-private sealed interface LibraryScreen {
-    data object Home : LibraryScreen
-    data object Settings : LibraryScreen
-    data class Feed(val title: String, val items: List<InstagramLibraryItem>, val startIndex: Int) : LibraryScreen
-}
+private data class FeedOverlay(
+    val title: String,
+    val items: List<InstagramLibraryItem>,
+    val startIndex: Int
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryApp(
     db: InstagramLibraryDb,
     jsonStore: JsonSourceStore,
+    initialPreferences: LibraryPreferences,
     export: (Uri, (String) -> Unit) -> Unit,
     openExternal: (InstagramLibraryItem) -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
-    var screen by remember { mutableStateOf<LibraryScreen>(LibraryScreen.Home) }
+    var preferences by remember { mutableStateOf(initialPreferences) }
+    var pageName by rememberSaveable { mutableStateOf(initialPreferences.defaultPage.name) }
+    val page = LibraryPage.fromName(pageName)
+    var feedOverlay by remember { mutableStateOf<FeedOverlay?>(null) }
+    var homeCategory by rememberSaveable { mutableStateOf(HomeFeedFilter.ALL) }
+
+    fun updatePreferences(updated: LibraryPreferences) {
+        preferences = updated
+        val editor = context.getSharedPreferences(
+            "leaf_recovery", android.content.Context.MODE_PRIVATE
+        ).edit()
+        updated.toMap().forEach { (key, value) -> editor.putString(key, value) }
+        editor.apply()
+        activity?.requestedOrientation = when (updated.rotationMode) {
+            RotationMode.SYSTEME -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            RotationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            RotationMode.PAYSAGE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+    }
     var refreshTick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }
     var busyLabel by remember { mutableStateOf<String?>(null) }
@@ -384,72 +418,174 @@ private fun LibraryApp(
         )
     }
 
-    when (val current = screen) {
-        LibraryScreen.Home -> LibraryHome(
-            db = db,
-            refreshTick = refreshTick,
-            status = status,
-            busyLabel = busyLabel,
-            onCancelBusy = { busyJob?.cancel() },
-            onImportJson = { jsonPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
-            onAddLocalVideo = { localVideoPicker.launch(arrayOf("video/*")) },
-            onExport = { exportPicker.launch("LeafInstagramRecovery-bibliotheque.json") },
-            onSettings = { screen = LibraryScreen.Settings },
-            onEdit = { editing = it },
-            onToggleFavorite = { item ->
-                runBusy("Mise à jour…") {
-                    withContext(Dispatchers.IO) { db.update(item.copy(favorite = !item.favorite)) }
-                    if (!item.favorite) "Ajouté aux favoris." else "Retiré des favoris."
-                }
-            },
-            onToggleWatched = { item ->
-                runBusy("Mise à jour…") {
-                    withContext(Dispatchers.IO) { db.update(item.copy(watched = !item.watched)) }
-                    if (!item.watched) "Marqué comme vu." else "Marqué comme à voir."
-                }
-            },
-            onFeed = { title, items, start -> screen = LibraryScreen.Feed(title, items, start) }
-        )
-        LibraryScreen.Settings -> SettingsScreen(
-            db = db,
-            jsonStore = jsonStore,
-            refreshTick = refreshTick,
-            status = status,
-            busyLabel = busyLabel,
-            onBack = { screen = LibraryScreen.Home },
-            onImportJson = { jsonPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
-            onExport = { exportPicker.launch("LeafInstagramRecovery-bibliotheque.json") },
-            onOpenLegacyTools = {
-                context.startActivity(Intent(context, MainActivity::class.java))
-            },
-            onThemeChange = { choice ->
-                context.getSharedPreferences("leaf_recovery", android.content.Context.MODE_PRIVATE)
-                    .edit().putString("theme_choice", choice).apply()
-                activity?.recreate()
-            },
-            runBusy = ::runBusy
-        )
-        is LibraryScreen.Feed -> FeedScreen(
-            title = current.title,
-            initialItems = current.items,
-            startIndex = current.startIndex,
-            onBack = { screen = LibraryScreen.Home; refresh() },
-            onEdit = { editing = it },
-            openExternal = openExternal,
-            onMarkWatched = { item ->
-                if (!item.watched) {
-                    activity?.lifecycleScope?.launch(Dispatchers.IO) {
-                        db.update(item.copy(watched = true))
-                    }
-                }
-            },
-            onToggleFavorite = { item, done ->
-                activity?.lifecycleScope?.launch {
-                    withContext(Dispatchers.IO) { db.update(item.copy(favorite = !item.favorite)) }
-                    done(item.copy(favorite = !item.favorite))
+    val toggleFavorite: (InstagramLibraryItem, (InstagramLibraryItem) -> Unit) -> Unit =
+        { item, done ->
+            activity?.lifecycleScope?.launch {
+                withContext(Dispatchers.IO) { db.update(item.copy(favorite = !item.favorite)) }
+                done(item.copy(favorite = !item.favorite))
+                refresh()
+            }
+        }
+    val markWatched: (InstagramLibraryItem) -> Unit = { item ->
+        if (!item.watched) {
+            activity?.lifecycleScope?.launch(Dispatchers.IO) {
+                db.update(item.copy(watched = true))
+            }
+        }
+    }
+
+    BackHandler(enabled = feedOverlay == null && page != LibraryPage.BIBLIOTHEQUE) {
+        pageName = LibraryPage.BIBLIOTHEQUE.name
+    }
+
+    Scaffold(
+        bottomBar = {
+            if (feedOverlay == null) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = page == LibraryPage.BIBLIOTHEQUE,
+                        onClick = { pageName = LibraryPage.BIBLIOTHEQUE.name },
+                        icon = { Icon(Icons.Default.GridView, contentDescription = null) },
+                        label = { Text("Bibliothèque") }
+                    )
+                    NavigationBarItem(
+                        selected = page == LibraryPage.ACCUEIL,
+                        onClick = { pageName = LibraryPage.ACCUEIL.name },
+                        icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                        label = { Text("Accueil") }
+                    )
+                    NavigationBarItem(
+                        selected = page == LibraryPage.AJOUTS,
+                        onClick = { pageName = LibraryPage.AJOUTS.name },
+                        icon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
+                        label = { Text("Ajouts") }
+                    )
                 }
             }
-        )
+        }
+    ) { outerPadding ->
+        Box(Modifier.fillMaxSize().padding(outerPadding)) {
+            val overlay = feedOverlay
+            if (overlay != null) {
+                FeedScreen(
+                    title = overlay.title,
+                    initialItems = overlay.items,
+                    startIndex = overlay.startIndex,
+                    categories = emptyList(),
+                    selectedCategory = HomeFeedFilter.ALL,
+                    onCategoryChange = {},
+                    showBack = true,
+                    showDescription = preferences.showFeedDescription,
+                    autoplayLocalVideos = preferences.autoplayLocalVideos,
+                    onBack = { feedOverlay = null; refresh() },
+                    onEdit = { editing = it },
+                    openExternal = openExternal,
+                    onMarkWatched = markWatched,
+                    onToggleFavorite = toggleFavorite
+                )
+            } else when (page) {
+                LibraryPage.BIBLIOTHEQUE -> LibraryHome(
+                    db = db,
+                    refreshTick = refreshTick,
+                    status = status,
+                    busyLabel = busyLabel,
+                    preferences = preferences,
+                    onCancelBusy = { busyJob?.cancel() },
+                    onEdit = { editing = it },
+                    onToggleFavorite = { item ->
+                        runBusy("Mise à jour…") {
+                            withContext(Dispatchers.IO) {
+                                db.update(item.copy(favorite = !item.favorite))
+                            }
+                            if (!item.favorite) "Ajouté aux favoris." else "Retiré des favoris."
+                        }
+                    },
+                    onFeed = { title, items, start ->
+                        feedOverlay = FeedOverlay(title, items, start)
+                    }
+                )
+                LibraryPage.ACCUEIL -> {
+                    val categories = remember(refreshTick) {
+                        db.categoriesWithCounts().map { it.first }
+                    }
+                    val homeItems = remember(refreshTick, homeCategory, preferences.feedOrder) {
+                        val category = HomeFeedFilter.categoryOrNull(homeCategory)
+                        if (preferences.feedOrder == FeedOrder.ALEATOIRE) {
+                            db.random("", category, false, null, limit = 400)
+                        } else {
+                            db.search(
+                                "", category, false, null,
+                                HomeFeedFilter.sortFor(preferences.feedOrder), limit = 400
+                            )
+                        }
+                    }
+                    if (homeItems.isEmpty()) {
+                        Column(
+                            Modifier.fillMaxSize().padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Accueil", style = MaterialTheme.typography.headlineMedium)
+                            CategoryRow(categories, homeCategory) { homeCategory = it }
+                            Text(
+                                "Aucune vidéo à scroller pour le moment. " +
+                                    "Dépose tes JSON dans la page Ajouts, puis reviens ici."
+                            )
+                            Button(onClick = { pageName = LibraryPage.AJOUTS.name }) {
+                                Text("Aller aux Ajouts")
+                            }
+                        }
+                    } else {
+                        FeedScreen(
+                            title = if (homeCategory == HomeFeedFilter.ALL) {
+                                "Accueil"
+                            } else {
+                                "Accueil • $homeCategory"
+                            },
+                            initialItems = homeItems,
+                            startIndex = 0,
+                            categories = categories,
+                            selectedCategory = homeCategory,
+                            onCategoryChange = { homeCategory = it },
+                            showBack = false,
+                            showDescription = preferences.showFeedDescription,
+                            autoplayLocalVideos = preferences.autoplayLocalVideos,
+                            onBack = { pageName = LibraryPage.BIBLIOTHEQUE.name },
+                            onEdit = { editing = it },
+                            openExternal = openExternal,
+                            onMarkWatched = markWatched,
+                            onToggleFavorite = toggleFavorite
+                        )
+                    }
+                }
+                LibraryPage.AJOUTS -> SettingsScreen(
+                    db = db,
+                    jsonStore = jsonStore,
+                    refreshTick = refreshTick,
+                    status = status,
+                    busyLabel = busyLabel,
+                    preferences = preferences,
+                    onPreferencesChange = ::updatePreferences,
+                    onImportJson = {
+                        jsonPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onAddLocalVideo = { localVideoPicker.launch(arrayOf("video/*")) },
+                    onExport = {
+                        exportPicker.launch("LeafInstagramRecovery-bibliotheque.json")
+                    },
+                    onOpenLibrary = { pageName = LibraryPage.BIBLIOTHEQUE.name },
+                    onOpenLegacyTools = {
+                        context.startActivity(Intent(context, MainActivity::class.java))
+                    },
+                    onThemeChange = { choice ->
+                        context.getSharedPreferences(
+                            "leaf_recovery", android.content.Context.MODE_PRIVATE
+                        ).edit().putString("theme_choice", choice).apply()
+                        activity?.recreate()
+                    },
+                    runBusy = ::runBusy
+                )
+            }
+        }
     }
 }
 
@@ -473,14 +609,10 @@ private fun LibraryHome(
     refreshTick: Int,
     status: String,
     busyLabel: String?,
+    preferences: LibraryPreferences,
     onCancelBusy: () -> Unit,
-    onImportJson: () -> Unit,
-    onAddLocalVideo: () -> Unit,
-    onExport: () -> Unit,
-    onSettings: () -> Unit,
     onEdit: (InstagramLibraryItem) -> Unit,
     onToggleFavorite: (InstagramLibraryItem) -> Unit,
-    onToggleWatched: (InstagramLibraryItem) -> Unit,
     onFeed: (String, List<InstagramLibraryItem>, Int) -> Unit
 ) {
     var search by rememberSaveable { mutableStateOf("") }
@@ -526,10 +658,7 @@ private fun LibraryHome(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Bibliothèque Reels") },
-                actions = {
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Paramètres") }
-                }
+                title = { Text("Bibliothèque Reels") }
             )
         }
     ) { padding ->
@@ -644,15 +773,6 @@ private fun LibraryHome(
                         }
                     }
                 }
-                OutlinedButton(onClick = onImportJson, enabled = busyLabel == null) {
-                    Text("Déposer des JSON")
-                }
-                OutlinedButton(onClick = onAddLocalVideo, enabled = busyLabel == null) {
-                    Text("Vidéo locale")
-                }
-                OutlinedButton(onClick = onExport, enabled = total > 0) {
-                    Text("Exporter")
-                }
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
@@ -700,7 +820,7 @@ private fun LibraryHome(
                 Text(
                     if (total == 0)
                         "Ta bibliothèque est vide. Dépose tes fichiers JSON Instagram " +
-                            "(par exemple un an complet), puis trie-les en playlists. " +
+                            "dans la page Ajouts (par exemple un an complet), puis trie-les en playlists. " +
                             "Titre, auteur et description seront remplis automatiquement " +
                             "depuis le JSON ; seules tes notes sont personnelles. " +
                             "Les fichiers originaux resteront toujours intacts."
@@ -709,7 +829,7 @@ private fun LibraryHome(
                 )
             } else {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val columns = LibraryDisplay.gridColumns(maxWidth.value.toInt())
+                    val columns = preferences.gridColumns(maxWidth.value.toInt())
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = gridState,
@@ -721,6 +841,7 @@ private fun LibraryHome(
                         gridItemsIndexed(visible, key = { _, item -> item.shortcode }) { index, item ->
                             VideoTile(
                                 item = item,
+                                showLabels = preferences.showTileLabels,
                                 selected = item.shortcode in selected,
                                 onClick = {
                                     onFeed(feedTitle(search, selectedCategory), visible, index)
@@ -752,6 +873,7 @@ private fun LibraryHome(
 @Composable
 private fun VideoTile(
     item: InstagramLibraryItem,
+    showLabels: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -814,7 +936,7 @@ private fun VideoTile(
             }
         }
         // Voile bas : titre automatique + auteur, lisibles sur chaque tuile.
-        Column(
+        if (showLabels) Column(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
@@ -870,12 +992,44 @@ private fun feedTitle(search: String, category: String): String = when {
 
 // ---------------------------------------------------------------------- défilement vertical
 
+@Composable
+private fun CategoryRow(
+    categories: List<String>,
+    selectedCategory: String,
+    onCategoryChange: (String) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        FilterChip(
+            selected = selectedCategory == HomeFeedFilter.ALL,
+            onClick = { onCategoryChange(HomeFeedFilter.ALL) },
+            label = { Text("Tout") }
+        )
+        categories.forEach { category ->
+            FilterChip(
+                selected = selectedCategory == category,
+                onClick = { onCategoryChange(category) },
+                label = { Text(category) }
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun FeedScreen(
     title: String,
     initialItems: List<InstagramLibraryItem>,
     startIndex: Int,
+    categories: List<String>,
+    selectedCategory: String,
+    onCategoryChange: (String) -> Unit,
+    showBack: Boolean,
+    showDescription: Boolean,
+    autoplayLocalVideos: Boolean,
     onBack: () -> Unit,
     onEdit: (InstagramLibraryItem) -> Unit,
     openExternal: (InstagramLibraryItem) -> Unit,
@@ -892,7 +1046,10 @@ private fun FeedScreen(
             if (viewport > 0 && offset > viewport / 2) first + 1 else first
         }
     }
-    BackHandler { onBack() }
+    BackHandler(enabled = showBack) { onBack() }
+    LaunchedEffect(initialItems) {
+        if (items.isNotEmpty()) listState.scrollToItem(startIndex.coerceIn(0, items.lastIndex))
+    }
     LaunchedEffect(activeIndex) {
         items.getOrNull(activeIndex)?.let { item ->
             if (!item.watched) {
@@ -914,12 +1071,20 @@ private fun FeedScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Retour") }
+                    if (showBack) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, "Retour")
+                        }
+                    }
                 }
             )
         }
     ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (categories.isNotEmpty()) {
+                CategoryRow(categories, selectedCategory, onCategoryChange)
+            }
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val pageHeight = maxHeight
             LazyColumn(
                 state = listState,
@@ -930,7 +1095,7 @@ private fun FeedScreen(
                     Column(Modifier.fillMaxWidth().height(pageHeight)) {
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             if (index == activeIndex) {
-                                VideoPlayer(item)
+                                VideoPlayer(item, autoplayLocalVideos)
                             } else if (item.thumbnail.isNotBlank()) {
                                 AsyncImage(
                                     model = item.thumbnail,
@@ -961,7 +1126,7 @@ private fun FeedScreen(
                                 ).filterNotNull().filter { it.isNotBlank() }.joinToString(" • "),
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            if (item.displayDescription.isNotBlank()) {
+                            if (showDescription && item.displayDescription.isNotBlank()) {
                                 Text(
                                     item.displayDescription,
                                     modifier = Modifier.heightIn(max = 110.dp)
@@ -997,16 +1162,17 @@ private fun FeedScreen(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 private fun VideoPlayer(item: InstagramLibraryItem) {
-    if (item.isLocal) LocalVideoPlayer(item) else InstagramEmbedPlayer(item)
+    if (item.isLocal) LocalVideoPlayer(item, autoplayLocalVideos) else InstagramEmbedPlayer(item)
 }
 
 @Composable
-private fun LocalVideoPlayer(item: InstagramLibraryItem) {
+private fun LocalVideoPlayer(item: InstagramLibraryItem, autoplay: Boolean) {
     var error by remember(item.shortcode) { mutableStateOf(false) }
     var videoView by remember(item.shortcode) { mutableStateOf<VideoView?>(null) }
     DisposableEffect(item.shortcode) {
@@ -1018,7 +1184,7 @@ private fun LocalVideoPlayer(item: InstagramLibraryItem) {
             VideoView(context).apply {
                 videoView = this
                 setOnErrorListener { _, _, _ -> error = true; true }
-                setOnCompletionListener { seekTo(0); start() }
+                setOnCompletionListener { seekTo(0); if (autoplay) start() }
                 setOnClickListener { if (isPlaying) pause() else start() }
                 val path = item.localUri
                 if (path.startsWith("content://") || path.startsWith("file://")) {
@@ -1026,7 +1192,7 @@ private fun LocalVideoPlayer(item: InstagramLibraryItem) {
                 } else {
                     setVideoPath(path)
                 }
-                start()
+                if (autoplay) start()
             }
         }
     )
@@ -1161,14 +1327,16 @@ private fun SettingsScreen(
     refreshTick: Int,
     status: String,
     busyLabel: String?,
-    onBack: () -> Unit,
+    preferences: LibraryPreferences,
+    onPreferencesChange: (LibraryPreferences) -> Unit,
     onImportJson: () -> Unit,
+    onAddLocalVideo: () -> Unit,
     onExport: () -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenLegacyTools: () -> Unit,
     onThemeChange: (String) -> Unit,
     runBusy: (String, suspend () -> String) -> Unit
 ) {
-    BackHandler { onBack() }
     val sources = remember(refreshTick) { db.jsonSources() }
     val categoriesWithCounts = remember(refreshTick) { db.categoriesWithCounts() }
     var confirmDeleteCopy by remember { mutableStateOf<JsonSourceRecord?>(null) }
@@ -1265,7 +1433,11 @@ private fun SettingsScreen(
             TopAppBar(
                 title = { Text("Paramètres") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Retour") }
+                    if (showBack) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, "Retour")
+                        }
+                    }
                 }
             )
         }
@@ -1276,7 +1448,7 @@ private fun SettingsScreen(
         ) {
             item {
                 Spacer(Modifier.height(4.dp))
-                Text("Mes fichiers JSON enregistrés", style = MaterialTheme.typography.titleLarge)
+                Text("Ajouter et gérer", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "Dépose ici tes JSON Instagram, par exemple un an complet. " +
                         "Une copie exacte est conservée dans l'APK et ne change jamais : " +
@@ -1291,6 +1463,17 @@ private fun SettingsScreen(
                         Text("Déposer des JSON")
                     }
                     OutlinedButton(onClick = onExport) { Text("Exporter la bibliothèque") }
+                }
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = onAddLocalVideo, enabled = busyLabel == null) {
+                        Text("Ajouter des vidéos locales")
+                    }
+                    OutlinedButton(onClick = onOpenLibrary) {
+                        Text("Trier / classer en masse")
+                    }
                 }
                 if (busyLabel != null) {
                     Spacer(Modifier.height(8.dp))
@@ -1446,7 +1629,13 @@ private fun SettingsScreen(
             }
             item {
                 Spacer(Modifier.height(8.dp))
-                Text("Apparence", style = MaterialTheme.typography.titleLarge)
+                Text("Interface", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Tous ces réglages sont enregistrés et appliqués tout de suite.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("Thème", style = MaterialTheme.typography.titleMedium)
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1455,13 +1644,122 @@ private fun SettingsScreen(
                         OutlinedButton(onClick = { onThemeChange(choice) }) { Text(choice) }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text("Page à l'ouverture de l'APK", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LibraryPage.entries.forEach { page ->
+                        FilterChip(
+                            selected = preferences.defaultPage == page,
+                            onClick = {
+                                onPreferencesChange(preferences.copy(defaultPage = page))
+                            },
+                            label = { Text(page.label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Taille des tuiles de la grille", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GridDensity.entries.forEach { density ->
+                        FilterChip(
+                            selected = preferences.gridDensity == density,
+                            onClick = {
+                                onPreferencesChange(preferences.copy(gridDensity = density))
+                            },
+                            label = { Text(density.label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Ordre du flux Accueil", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FeedOrder.entries.forEach { order ->
+                        FilterChip(
+                            selected = preferences.feedOrder == order,
+                            onClick = {
+                                onPreferencesChange(preferences.copy(feedOrder = order))
+                            },
+                            label = { Text(order.label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Rotation de l'écran", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RotationMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = preferences.rotationMode == mode,
+                            onClick = {
+                                onPreferencesChange(preferences.copy(rotationMode = mode))
+                            },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Titre et auteur sur les tuiles",
+                        Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = preferences.showTileLabels,
+                        onCheckedChange = {
+                            onPreferencesChange(preferences.copy(showTileLabels = it))
+                        }
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Description sous les vidéos en défilement",
+                        Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = preferences.showFeedDescription,
+                        onCheckedChange = {
+                            onPreferencesChange(preferences.copy(showFeedDescription = it))
+                        }
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Lecture automatique des vidéos locales",
+                        Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = preferences.autoplayLocalVideos,
+                        onCheckedChange = {
+                            onPreferencesChange(preferences.copy(autoplayLocalVideos = it))
+                        }
+                    )
+                }
             }
             item {
                 Spacer(Modifier.height(8.dp))
                 Text("Outils", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "L'ancien écran de démarrage n'est plus la porte d'entrée : " +
-                        "l'APK s'ouvre directement sur la Bibliothèque Reels. " +
+                    "L'APK s'ouvre sur la page choisie dans Interface " +
+                        "(Bibliothèque Reels par défaut). " +
                         "Ses outils (import ZIP d'export Instagram, galerie de fichiers, " +
                         "sauvegarde complète) restent accessibles ici, sans perte de données.",
                     style = MaterialTheme.typography.bodyMedium

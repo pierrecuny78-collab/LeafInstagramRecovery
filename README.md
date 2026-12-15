@@ -64,3 +64,13 @@ Un fichier d'essai est disponible dans `docs/exemples/import-instagram-demo.json
 - **Grille visuelle dense** : miniature portrait dans chaque tuile (miniature du JSON, image extraite des vidéos locales, ou repli visuel distinct par auteur/playlist), titre et auteur lisibles, toucher = regarder en défilement, appui long = classer. Aucune WebView dans les tuiles, chargement paginé pour les grandes bibliothèques.
 - **Portrait et paysage** selon la rotation de l'écran : recherche toujours en haut, publications collées de gauche à droite puis de haut en bas, colonnes adaptatives selon la largeur.
 - **Ouverture directe sur la Bibliothèque Reels** : l'ancien écran de démarrage n'est plus la porte d'entrée ; ses outils (import ZIP, fichiers, sauvegarde) restent accessibles depuis Paramètres > Outils, sans perte de données.
+
+### Version 0.9.0 — trois pages
+
+Navigation basse en trois pages, inspirée des grandes plateformes vidéo sans copier leur marque :
+
+1. **Bibliothèque** : grille dense portrait/paysage, recherche avancée en haut, miniatures, titre/auteur automatiques, playlists, filtres, tris et aléatoire.
+2. **Accueil** : défilement vertical plein écran ; toutes les catégories sont en haut, un toucher sur une catégorie filtre immédiatement le flux à scroller (« Tout » par défaut).
+3. **Ajouts** : dépôt et gestion des JSON originaux intacts, vidéos locales, playlists, classement en masse, export, anciens outils et paramètres d'interface persistés (thème, page d'ouverture, densité de grille, titre/auteur sur les tuiles, description en défilement, ordre du flux Accueil, rotation, lecture automatique locale).
+
+L'icône de l'application n'est pas modifiée par cette version : le manifest ne déclare toujours aucune icône personnalisée, donc l'icône par défaut déjà installée chez l'utilisateur est conservée telle quelle.

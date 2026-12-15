@@ -6,7 +6,7 @@ plugins {
 android {
  namespace = "com.leafvibe.leafinstagramrecovery"
  compileSdk = 35
- defaultConfig { applicationId = "com.leafvibe.leafinstagramrecovery"; minSdk = 26; targetSdk = 35; versionCode = 8; versionName = "0.8.0" }
+ defaultConfig { applicationId = "com.leafvibe.leafinstagramrecovery"; minSdk = 26; targetSdk = 35; versionCode = 9; versionName = "0.9.0" }
  buildFeatures { compose = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
