@@ -44,11 +44,9 @@ data class InstagramLibraryItem(
 ) {
     val isLocal: Boolean get() = sourceType == LibrarySourceType.LOCAL
     val displayDescription: String get() = description.ifBlank { caption }
-    val displayTitle: String
-        get() = title.ifBlank {
-            displayDescription.lineSequence().firstOrNull { it.isNotBlank() }?.take(90)
-                ?: if (isLocal) "Vidéo locale" else "Publication Instagram"
-        }
+    val displayTitle: String get() = LibraryDisplay.title(this)
+    /** Auteur automatique issu du JSON ; jamais inventé s'il est absent. */
+    val displayAuthor: String get() = LibraryDisplay.authorLabel(this)
 }
 
 data class InstagramImportPreview(
@@ -68,14 +66,14 @@ object InstagramJsonParser {
 
     private val aliases = mapOf(
         "title" to setOf("title", "name", "nom", "titre"),
-        "caption" to setOf("caption", "legend", "legende", "content", "text"),
+        "caption" to setOf("caption", "caption_text", "legend", "legende", "content", "text", "accessibility_caption", "alt_text", "edge_media_to_caption"),
         "description" to setOf("description", "desc", "resume", "summary"),
-        "author" to setOf("username", "user_name", "author", "owner", "account", "profile", "auteur"),
-        "date" to setOf("created_at", "timestamp", "date", "taken_at", "publish_date", "createdat"),
+        "author" to setOf("username", "user_name", "author", "owner", "account", "profile", "auteur", "profile_name", "owner_username", "creator", "user"),
+        "date" to setOf("created_at", "timestamp", "date", "taken_at", "taken_at_timestamp", "creation_timestamp", "publish_date", "createdat"),
         "category" to setOf("category", "collection", "folder", "album", "group", "categorie", "playlist"),
         "categories" to setOf("categories", "collections", "folders", "albums", "playlists"),
         "tags" to setOf("tags", "hashtags", "labels", "mots_cles", "keywords"),
-        "thumbnail" to setOf("thumbnail", "thumbnail_url", "cover", "preview", "image", "display_url", "poster"),
+        "thumbnail" to setOf("thumbnail", "thumbnail_url", "thumbnail_src", "cover", "cover_url", "preview", "preview_url", "image", "image_url", "display_url", "display_src", "poster", "media_thumbnail", "image_versions2"),
         "url" to setOf("url", "href", "link", "permalink", "media_url", "share_url", "lien"),
         "shortcode" to setOf("shortcode", "code", "media_code"),
         "mediaType" to setOf("media_type", "mediatype", "type"),
@@ -133,6 +131,32 @@ object InstagramJsonParser {
             else -> text(value)
         }
 
+        fun thumbnailText(value: Any?): String = when (value) {
+            is JSONObject -> {
+                val candidates = value.optJSONArray("candidates")
+                val first = candidates?.optJSONObject(0)
+                listOf(
+                    text(first?.opt("url")), text(value.opt("url")),
+                    text(value.opt("src")), text(value.opt("href"))
+                ).firstOrNull { it.isNotBlank() } ?: ""
+            }
+            is JSONArray -> (0 until value.length())
+                .firstNotNullOfOrNull { thumbnailText(value.opt(it)).takeIf(String::isNotBlank) } ?: ""
+            else -> text(value)
+        }
+
+        fun captionText(value: Any?): String = when (value) {
+            is JSONObject -> {
+                val edges = value.optJSONArray("edges")
+                val node = edges?.optJSONObject(0)?.optJSONObject("node")
+                listOf(
+                    text(node?.opt("text")), text(value.opt("text")),
+                    text(value.opt("caption")), text(value.opt("title")), text(value.opt("name"))
+                ).firstOrNull { it.isNotBlank() } ?: ""
+            }
+            else -> text(value)
+        }
+
         fun values(obj: JSONObject): Map<String, Any?> {
             val result = linkedMapOf<String, Any?>()
             val keys = obj.keys()
@@ -144,7 +168,8 @@ object InstagramJsonParser {
                         val raw = obj.opt(key)
                         result[field] = when (field) {
                             "author" -> nestedText(raw, "username", "name", "full_name", "user_name")
-                            "thumbnail" -> nestedText(raw, "url", "src", "href")
+                            "thumbnail" -> thumbnailText(raw)
+                            "caption", "description", "title" -> captionText(raw)
                             else -> raw
                         }
                     }
@@ -171,7 +196,15 @@ object InstagramJsonParser {
 
         fun itemFrom(local: Map<String, Any?>, type: String, code: String): InstagramLibraryItem {
             val caption = text(local["caption"])
-            val description = text(local["description"])
+            // Description automatique : la légende du JSON sert de description
+            // tant que Pierre n'en écrit pas une autre ; seules les notes sont personnelles.
+            val description = text(local["description"]).ifBlank { caption }
+            val author = text(local["author"]).removePrefix("@")
+                .ifBlank { text(local["author_hint"]).removePrefix("@") }
+            // Dans les exports Instagram, "title" est souvent le username :
+            // il devient l'auteur, pas un titre répété sur chaque vidéo.
+            val rawTitle = text(local["title"])
+            val cleanTitle = if (rawTitle.equals(author, ignoreCase = true)) "" else rawTitle
             val cats = (strings(local["categories"]) + strings(local["category"]))
                 .distinctBy { it.lowercase(Locale.ROOT) }
                 .ifEmpty { listOf(defaultCategory) }
@@ -186,9 +219,9 @@ object InstagramJsonParser {
                 permalink = if (sourceType == LibrarySourceType.LOCAL) ""
                     else "https://www.instagram.com/$type/$code/",
                 mediaType = if (sourceType == LibrarySourceType.LOCAL) "local" else type,
-                title = text(local["title"]),
+                title = cleanTitle,
                 caption = caption,
-                author = text(local["author"]).removePrefix("@"),
+                author = author,
                 createdAt = dateText(local["date"]),
                 tags = tags,
                 thumbnail = text(local["thumbnail"]),
@@ -275,6 +308,21 @@ object InstagramJsonParser {
                         }
                     }
                     if (text(local["author"]).isNotBlank()) childInherited["author"] = local["author"]
+                    // Formats réels d'export Instagram :
+                    //  - saved/liked media : {"title":"username","string_map_data":{"Saved on":{"href":...}}}
+                    //    -> le titre du parent est l'auteur automatique.
+                    //  - collections : {"title":"Nom collection","string_list_data":[{"href":...}]}
+                    //    -> le titre du parent est la playlist/catégorie.
+                    val parentTitle = text(local["title"])
+                    if (parentTitle.isNotBlank()) {
+                        when {
+                            value.has("string_map_data") ->
+                                if (childInherited["author"] == null) childInherited["author"] = parentTitle
+                            value.has("string_list_data") ->
+                                if (childInherited["category"] == null && childInherited["categories"] == null)
+                                    childInherited["category"] = parentTitle
+                        }
+                    }
                     val iterator = value.keys()
                     while (iterator.hasNext()) {
                         val childKey = iterator.next()
@@ -327,6 +375,53 @@ object InstagramJsonParser {
             .replace(Regex("""[^a-z0-9@# ]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
+}
+
+/**
+ * Affichage automatique et distinct pour chaque vidéo.
+ * Titre/auteur/description viennent du JSON ; si le JSON ne contient
+ * vraiment rien, le repli reste distinct (auteur, playlist, date, hashtags,
+ * code discret) au lieu d'un même nom générique répété partout.
+ */
+object LibraryDisplay {
+    fun title(item: InstagramLibraryItem): String {
+        val explicit = item.title.trim()
+        if (explicit.isNotBlank() && !explicit.equals(item.author, ignoreCase = true)) return explicit
+        val firstLine = item.displayDescription.lineSequence()
+            .map { it.trim() }.firstOrNull { it.isNotBlank() }
+        if (!firstLine.isNullOrBlank()) return firstLine.take(90)
+        val author = item.author.trim().removePrefix("@")
+        val category = item.categories.firstOrNull { it.isNotBlank() }
+        if (author.isNotBlank() && category != null) return "@$author • $category"
+        if (author.isNotBlank()) return "Vidéo de @$author"
+        if (item.tags.isNotEmpty()) return item.tags.take(3).joinToString(" ") { "#$it" }
+        val date = item.createdAt.take(10)
+        if (date.isNotBlank()) return "Vidéo du $date"
+        if (category != null) return "Vidéo • $category"
+        return if (item.isLocal) "Vidéo locale ${item.shortcode.takeLast(6)}"
+        else "Reel ${item.shortcode.take(8)}"
+    }
+
+    fun authorLabel(item: InstagramLibraryItem): String =
+        item.author.trim().removePrefix("@").takeIf { it.isNotBlank() }
+            ?.let { "@$it" }
+            ?: if (item.isLocal) "Vidéo locale" else "Auteur non indiqué dans le JSON"
+
+    /** Teinte stable du repli visuel, distincte par auteur/playlist/code. */
+    fun fallbackHue(item: InstagramLibraryItem): Float {
+        val seed = (item.author + "|" + item.categories.joinToString() + "|" + item.shortcode)
+            .fold(0) { acc, c -> acc * 31 + c.code }
+        return ((seed % 360) + 360) % 360f
+    }
+
+    /** Colonnes de la grille dense selon la largeur (portrait ou paysage). */
+    fun gridColumns(widthDp: Int): Int = when {
+        widthDp < 360 -> 3
+        widthDp < 600 -> 4
+        widthDp < 900 -> 6
+        widthDp < 1280 -> 8
+        else -> 10
+    }
 }
 
 /**

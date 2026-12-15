@@ -167,6 +167,81 @@ class InstagramJsonParserTest {
         assertEquals(10_000, result.entries.size)
     }
 
+    @Test fun savedPostsExportFillsAuthorAutomatically() {
+        // Format réel saved_posts.json : title = username, lien dans string_map_data.
+        val json = """{"saved_saved_media":[
+            {"title":"musculationsimple","string_map_data":{
+                "Saved on":{"href":"https://www.instagram.com/reel/ABCdef12345/","timestamp":1740000000}}},
+            {"title":"coach.leaf","string_map_data":{
+                "Saved on":{"href":"https://www.instagram.com/reel/ZXcvBNm9876/","timestamp":1740001000}}}
+        ]}"""
+        val result = InstagramJsonParser.parse(json)
+        assertEquals(2, result.entries.size)
+        assertEquals("musculationsimple", result.entries[0].author)
+        assertEquals("coach.leaf", result.entries[1].author)
+        assertTrue(result.entries[0].createdAt.startsWith("2025-"))
+        // Jamais le même nom générique répété : replis distincts par auteur.
+        assertTrue(result.entries[0].displayTitle.contains("musculationsimple"))
+        assertTrue(result.entries[1].displayTitle.contains("coach.leaf"))
+        assertEquals("@musculationsimple", result.entries[0].displayAuthor)
+    }
+
+    @Test fun savedCollectionsExportFillsPlaylistAutomatically() {
+        val json = """{"saved_saved_collections":[
+            {"title":"Mental Fort","string_list_data":[
+                {"href":"https://www.instagram.com/reel/ABCdef12345/","timestamp":1740000000},
+                {"href":"https://www.instagram.com/reel/ZXcvBNm9876/","timestamp":1740001000}]}
+        ]}"""
+        val result = InstagramJsonParser.parse(json)
+        assertEquals(2, result.entries.size)
+        assertTrue(result.entries.all { it.categories == listOf("Mental Fort") })
+        assertTrue(result.entries.all { it.title != "Mental Fort" })
+    }
+
+    @Test fun captionAuthorThumbnailAndDescriptionAreAutomatic() {
+        val json = """[{"url":"https://www.instagram.com/reel/ABCdef12345/",
+            "caption":{"text":"La régularité bat la motivation #mental"},
+            "owner":{"username":"leafcoach"},
+            "image_versions2":{"candidates":[{"url":"https://example.com/cover.jpg"}]},
+            "taken_at_timestamp":1740000000}]"""
+        val item = InstagramJsonParser.parse(json).entries.first()
+        assertEquals("leafcoach", item.author)
+        assertTrue(item.caption.startsWith("La régularité"))
+        assertEquals(item.caption, item.description)
+        assertEquals(item.caption, item.displayDescription)
+        assertTrue(item.displayTitle.startsWith("La régularité"))
+        assertEquals("https://example.com/cover.jpg", item.thumbnail)
+        assertTrue("mental" in item.tags)
+        assertEquals("", item.notes)
+    }
+
+    @Test fun fallbackTitlesAreDistinctAndNeverGeneric() {
+        val a = InstagramLibraryItem(
+            shortcode = "AAAAAAAAAAA", permalink = "", mediaType = "reel",
+            author = "alice", categories = listOf("Sport")
+        )
+        val b = InstagramLibraryItem(
+            shortcode = "BBBBBBBBBBB", permalink = "", mediaType = "reel",
+            author = "bob", categories = listOf("Cuisine")
+        )
+        val bare = InstagramLibraryItem(
+            shortcode = "CCCCCCCCCCC", permalink = "", mediaType = "reel"
+        )
+        assertTrue(a.displayTitle != b.displayTitle)
+        assertTrue(bare.displayTitle.contains("CCCCCCCC"))
+        assertEquals("Auteur non indiqué dans le JSON", bare.displayAuthor)
+        assertTrue(LibraryDisplay.fallbackHue(a) != LibraryDisplay.fallbackHue(b) ||
+            a.displayTitle != b.displayTitle)
+    }
+
+    @Test fun denseGridColumnsFollowWidthAndOrientation() {
+        assertEquals(3, LibraryDisplay.gridColumns(320))
+        assertEquals(4, LibraryDisplay.gridColumns(411))
+        assertEquals(6, LibraryDisplay.gridColumns(800))
+        assertEquals(8, LibraryDisplay.gridColumns(1024))
+        assertEquals(10, LibraryDisplay.gridColumns(1600))
+    }
+
     @Test fun localVideoExportRoundTripKeepsSourceType() {
         val local = InstagramLibraryItem(
             shortcode = "local:0123456789abcdef",

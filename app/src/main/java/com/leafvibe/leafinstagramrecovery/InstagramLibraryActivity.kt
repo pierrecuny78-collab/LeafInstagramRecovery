@@ -20,10 +20,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -38,6 +41,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -78,16 +85,24 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
@@ -393,8 +408,7 @@ private fun LibraryApp(
                     if (!item.watched) "Marqué comme vu." else "Marqué comme à voir."
                 }
             },
-            onFeed = { title, items, start -> screen = LibraryScreen.Feed(title, items, start) },
-            onClose = { activity?.finish() }
+            onFeed = { title, items, start -> screen = LibraryScreen.Feed(title, items, start) }
         )
         LibraryScreen.Settings -> SettingsScreen(
             db = db,
@@ -405,6 +419,14 @@ private fun LibraryApp(
             onBack = { screen = LibraryScreen.Home },
             onImportJson = { jsonPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onExport = { exportPicker.launch("LeafInstagramRecovery-bibliotheque.json") },
+            onOpenLegacyTools = {
+                context.startActivity(Intent(context, MainActivity::class.java))
+            },
+            onThemeChange = { choice ->
+                context.getSharedPreferences("leaf_recovery", android.content.Context.MODE_PRIVATE)
+                    .edit().putString("theme_choice", choice).apply()
+                activity?.recreate()
+            },
             runBusy = ::runBusy
         )
         is LibraryScreen.Feed -> FeedScreen(
@@ -439,7 +461,12 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
 
 // ---------------------------------------------------------------------- accueil bibliothèque
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Ouverture directe sur la Bibliothèque Reels : recherche toujours en haut,
+ * grille visuelle dense de gauche à droite puis de haut en bas, colonnes
+ * adaptatives portrait/paysage selon la rotation de l'écran.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryHome(
     db: InstagramLibraryDb,
@@ -454,23 +481,29 @@ private fun LibraryHome(
     onEdit: (InstagramLibraryItem) -> Unit,
     onToggleFavorite: (InstagramLibraryItem) -> Unit,
     onToggleWatched: (InstagramLibraryItem) -> Unit,
-    onFeed: (String, List<InstagramLibraryItem>, Int) -> Unit,
-    onClose: () -> Unit
+    onFeed: (String, List<InstagramLibraryItem>, Int) -> Unit
 ) {
-    var search by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(InstagramLibraryDb.ALL_CATEGORIES) }
-    var favoritesOnly by remember { mutableStateOf(false) }
-    var watchedFilter by remember { mutableStateOf<Boolean?>(null) }
-    var sort by remember { mutableStateOf(InstagramLibraryDb.SORT_RECENT) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf(InstagramLibraryDb.ALL_CATEGORIES) }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var watchedFilter by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var sort by rememberSaveable { mutableStateOf(InstagramLibraryDb.SORT_RECENT) }
     var sortMenu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var bulkMenu by remember { mutableStateOf(false) }
+    var displayLimit by rememberSaveable { mutableStateOf(400) }
+
+    LaunchedEffect(search, selectedCategory, favoritesOnly, watchedFilter, sort) {
+        displayLimit = 400
+    }
 
     val category = selectedCategory.takeIf { it != InstagramLibraryDb.ALL_CATEGORIES }
     val categoriesWithCounts = remember(refreshTick) { db.categoriesWithCounts() }
     val total = remember(refreshTick) { db.count() }
-    val visible = remember(refreshTick, search, selectedCategory, favoritesOnly, watchedFilter, sort) {
-        db.search(search, category, favoritesOnly, watchedFilter, sort, limit = 1000)
+    val visible = remember(
+        refreshTick, search, selectedCategory, favoritesOnly, watchedFilter, sort, displayLimit
+    ) {
+        db.search(search, category, favoritesOnly, watchedFilter, sort, limit = displayLimit)
     }
     val visibleCount = remember(refreshTick, search, selectedCategory, favoritesOnly, watchedFilter) {
         db.searchCount(search, category, favoritesOnly, watchedFilter)
@@ -478,42 +511,41 @@ private fun LibraryHome(
     val suggestions = remember(refreshTick, search) {
         if (search.isBlank()) emptyList() else db.suggestions(search)
     }
+    val gridState = rememberLazyGridState()
+    val lastVisibleIndex by remember {
+        derivedStateOf { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    }
+    LaunchedEffect(lastVisibleIndex, visible.size, visibleCount) {
+        if (visible.isNotEmpty() && visibleCount > visible.size &&
+            lastVisibleIndex >= visible.size - 40
+        ) {
+            displayLimit += 400
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Bibliothèque Leaf") },
-                navigationIcon = {
-                    IconButton(onClick = onClose) { Icon(Icons.Default.ArrowBack, "Retour") }
-                },
+                title = { Text("Bibliothèque Reels") },
                 actions = {
                     IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Paramètres") }
                 }
             )
         }
     ) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            // Barre de recherche avancée tout en haut, inspirée de Wikipédia.
-            item {
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("Rechercher une lettre, un mot, une catégorie, un auteur, un reel…") },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                    supportingText = {
-                        Text("Recherche uniquement dans ta bibliothèque, pas dans Instagram.")
-                    }
-                )
-            }
-            if (suggestions.isNotEmpty()) item {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            // Barre de recherche avancée toujours en haut, portrait comme paysage.
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                singleLine = true,
+                label = { Text("Rechercher : lettre, mot, catégorie, auteur, reel…") },
+                leadingIcon = { Icon(Icons.Default.Search, null) }
+            )
+            if (suggestions.isNotEmpty()) {
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     suggestions.forEach { suggestion ->
@@ -524,128 +556,120 @@ private fun LibraryHome(
                     }
                 }
             }
-            if (busyLabel != null) item {
+            if (busyLabel != null) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(busyLabel)
-                OutlinedButton(onClick = onCancelBusy, modifier = Modifier.fillMaxWidth()) {
-                    Text("Annuler")
-                }
-            }
-            item {
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = selectedCategory == InstagramLibraryDb.ALL_CATEGORIES,
-                        onClick = { selectedCategory = InstagramLibraryDb.ALL_CATEGORIES },
-                        label = { Text("Toutes ($total)") }
-                    )
-                    categoriesWithCounts.forEach { (name, count) ->
-                        FilterChip(
-                            selected = selectedCategory == name,
-                            onClick = {
-                                selectedCategory =
-                                    if (selectedCategory == name) InstagramLibraryDb.ALL_CATEGORIES else name
-                            },
-                            label = { Text("$name ($count)") }
-                        )
-                    }
+                    Text(busyLabel, Modifier.weight(1f))
+                    TextButton(onClick = onCancelBusy) { Text("Annuler") }
                 }
             }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = selectedCategory == InstagramLibraryDb.ALL_CATEGORIES,
+                    onClick = { selectedCategory = InstagramLibraryDb.ALL_CATEGORIES },
+                    label = { Text("Toutes ($total)") }
+                )
+                categoriesWithCounts.forEach { (name, count) ->
                     FilterChip(
-                        selected = favoritesOnly,
-                        onClick = { favoritesOnly = !favoritesOnly },
-                        label = { Text("Favoris") }
+                        selected = selectedCategory == name,
+                        onClick = {
+                            selectedCategory =
+                                if (selectedCategory == name) InstagramLibraryDb.ALL_CATEGORIES else name
+                        },
+                        label = { Text("$name ($count)") }
                     )
-                    FilterChip(
-                        selected = watchedFilter == false,
-                        onClick = { watchedFilter = if (watchedFilter == false) null else false },
-                        label = { Text("À voir") }
-                    )
-                    FilterChip(
-                        selected = watchedFilter == true,
-                        onClick = { watchedFilter = if (watchedFilter == true) null else true },
-                        label = { Text("Déjà vus") }
-                    )
-                    Box {
-                        TextButton(onClick = { sortMenu = true }) { Text("Trier : $sort") }
-                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                            listOf(
-                                InstagramLibraryDb.SORT_RECENT, InstagramLibraryDb.SORT_OLDEST,
-                                InstagramLibraryDb.SORT_TITLE, InstagramLibraryDb.SORT_AUTHOR,
-                                InstagramLibraryDb.SORT_FAVORITES
-                            ).forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(option) },
-                                    onClick = { sort = option; sortMenu = false }
-                                )
-                            }
+                }
+            }
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        if (visible.isNotEmpty()) {
+                            onFeed(feedTitle(search, selectedCategory), visible, 0)
+                        }
+                    },
+                    enabled = visible.isNotEmpty()
+                ) {
+                    Icon(Icons.Default.PlayArrow, null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Défiler")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val random = db.random(search, category, favoritesOnly, watchedFilter, limit = 100)
+                        if (random.isNotEmpty()) onFeed("Aléatoire", random, 0)
+                    },
+                    enabled = visible.isNotEmpty()
+                ) {
+                    Icon(Icons.Default.Shuffle, null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Aléatoire")
+                }
+                FilterChip(
+                    selected = favoritesOnly,
+                    onClick = { favoritesOnly = !favoritesOnly },
+                    label = { Text("Favoris") }
+                )
+                FilterChip(
+                    selected = watchedFilter == false,
+                    onClick = { watchedFilter = if (watchedFilter == false) null else false },
+                    label = { Text("À voir") }
+                )
+                FilterChip(
+                    selected = watchedFilter == true,
+                    onClick = { watchedFilter = if (watchedFilter == true) null else true },
+                    label = { Text("Déjà vus") }
+                )
+                Box {
+                    TextButton(onClick = { sortMenu = true }) { Text("Trier : $sort") }
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        listOf(
+                            InstagramLibraryDb.SORT_RECENT, InstagramLibraryDb.SORT_OLDEST,
+                            InstagramLibraryDb.SORT_TITLE, InstagramLibraryDb.SORT_AUTHOR,
+                            InstagramLibraryDb.SORT_FAVORITES
+                        ).forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option) },
+                                onClick = { sort = option; sortMenu = false }
+                            )
                         }
                     }
                 }
-            }
-            item {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (visible.isNotEmpty()) {
-                                onFeed(feedTitle(search, selectedCategory), visible, 0)
-                            }
-                        },
-                        enabled = visible.isNotEmpty(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PlayArrow, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Défiler")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val random = db.random(search, category, favoritesOnly, watchedFilter, limit = 100)
-                            if (random.isNotEmpty()) onFeed("Aléatoire", random, 0)
-                        },
-                        enabled = visible.isNotEmpty(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Shuffle, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Aléatoire")
-                    }
+                OutlinedButton(onClick = onImportJson, enabled = busyLabel == null) {
+                    Text("Déposer des JSON")
+                }
+                OutlinedButton(onClick = onAddLocalVideo, enabled = busyLabel == null) {
+                    Text("Vidéo locale")
+                }
+                OutlinedButton(onClick = onExport, enabled = total > 0) {
+                    Text("Exporter")
                 }
             }
-            item {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedButton(onClick = onImportJson, enabled = busyLabel == null) {
-                        Text("Déposer des JSON")
-                    }
-                    OutlinedButton(onClick = onAddLocalVideo, enabled = busyLabel == null) {
-                        Text("Ajouter une vidéo locale")
-                    }
-                    OutlinedButton(onClick = onExport, enabled = total > 0) {
-                        Text("Exporter la bibliothèque")
-                    }
-                    OutlinedButton(onClick = onSettings) { Text("Paramètres / mes JSON") }
-                }
-            }
-            item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
                     "$visibleCount vidéo(s)" +
-                        if (visibleCount > visible.size) " — ${visible.size} affichées, précise ta recherche" else "",
-                    style = MaterialTheme.typography.bodyMedium
+                        if (visibleCount > visible.size) " • ${visible.size} chargées" else "" +
+                        " • toucher = regarder, appui long = classer",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            }
-            if (selected.isNotEmpty()) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${selected.size} sélectionnée(s)")
+                if (selected.isNotEmpty()) {
+                    Text("${selected.size} sélectionnée(s)", style = MaterialTheme.typography.bodySmall)
                     Box {
                         TextButton(onClick = { bulkMenu = true }) { Text("Classer dans…") }
                         DropdownMenu(expanded = bulkMenu, onDismissRequest = { bulkMenu = false }) {
@@ -663,97 +687,177 @@ private fun LibraryHome(
                     TextButton(onClick = { selected = emptySet() }) { Text("Annuler") }
                 }
             }
-            if (visible.isEmpty()) item {
+            if (status.isNotBlank()) {
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (visible.isEmpty()) {
                 Text(
                     if (total == 0)
                         "Ta bibliothèque est vide. Dépose tes fichiers JSON Instagram " +
                             "(par exemple un an complet), puis trie-les en playlists. " +
+                            "Titre, auteur et description seront remplis automatiquement " +
+                            "depuis le JSON ; seules tes notes sont personnelles. " +
                             "Les fichiers originaux resteront toujours intacts."
-                    else "Aucun résultat dans ta bibliothèque pour cette recherche ou ces filtres."
+                    else "Aucun résultat dans ta bibliothèque pour cette recherche ou ces filtres.",
+                    modifier = Modifier.padding(16.dp)
                 )
-            }
-            itemsIndexed(visible, key = { _, item -> item.shortcode }) { index, item ->
-                Card {
-                    Column(
-                        Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+            } else {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val columns = LibraryDisplay.gridColumns(maxWidth.value.toInt())
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(3.dp)
                     ) {
-                        if (item.thumbnail.isNotBlank()) {
-                            AsyncImage(
-                                model = item.thumbnail,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxWidth().height(170.dp)
+                        gridItemsIndexed(visible, key = { _, item -> item.shortcode }) { index, item ->
+                            VideoTile(
+                                item = item,
+                                selected = item.shortcode in selected,
+                                onClick = {
+                                    onFeed(feedTitle(search, selectedCategory), visible, index)
+                                },
+                                onLongClick = { onEdit(item) },
+                                onToggleSelected = {
+                                    selected = if (item.shortcode in selected) {
+                                        selected - item.shortcode
+                                    } else {
+                                        selected + item.shortcode
+                                    }
+                                },
+                                onToggleFavorite = { onToggleFavorite(item) }
                             )
-                        }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                item.displayTitle,
-                                Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Checkbox(
-                                checked = item.shortcode in selected,
-                                onCheckedChange = {
-                                    selected = if (it) selected + item.shortcode
-                                    else selected - item.shortcode
-                                }
-                            )
-                        }
-                        Text(
-                            listOf(
-                                if (item.isLocal) "Vidéo locale" else "Instagram",
-                                item.author.takeIf { it.isNotBlank() }?.let { "@$it" },
-                                item.categories.joinToString(),
-                                item.createdAt.take(10)
-                            ).filterNotNull().filter { it.isNotBlank() }.joinToString(" • "),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        if (item.displayDescription.isNotBlank()) {
-                            Text(
-                                item.displayDescription,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        if (item.tags.isNotEmpty()) {
-                            Text(
-                                item.tags.joinToString(" ") { "#$it" },
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Button(onClick = {
-                                onFeed(feedTitle(search, selectedCategory), visible, index)
-                            }) { Text("Regarder") }
-                            OutlinedButton(onClick = { onEdit(item) }) { Text("Modifier") }
-                            IconButton(onClick = { onToggleFavorite(item) }) {
-                                Icon(
-                                    if (item.favorite) Icons.Default.Favorite
-                                    else Icons.Default.FavoriteBorder,
-                                    contentDescription = "Favori",
-                                    tint = if (item.favorite) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(onClick = { onToggleWatched(item) }) {
-                                Text(if (item.watched) "Déjà vu" else "Marquer vu")
-                            }
                         }
                     }
                 }
             }
-            item {
-                if (status.isNotBlank()) {
-                    Text(status, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/**
+ * Tuile visuelle portrait : miniature de la vidéo, ou repli distinct par
+ * auteur/playlist si le JSON ne contient aucune miniature. Aucune WebView
+ * dans les tuiles : la lecture démarre au toucher, en mode défilement.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VideoTile(
+    item: InstagramLibraryItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelected: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val context = LocalContext.current
+    Box(
+        Modifier
+            .aspectRatio(0.72f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.hsv(LibraryDisplay.fallbackHue(item), 0.45f, 0.55f))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        when {
+            item.isLocal && item.localUri.isNotBlank() -> AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(File(item.localUri))
+                    .decoderFactory(VideoFrameDecoder.Factory())
+                    .videoFrameMillis(1000)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = item.displayTitle,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            item.thumbnail.isNotBlank() -> AsyncImage(
+                model = item.thumbnail,
+                contentDescription = item.displayTitle,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> Column(
+                Modifier.fillMaxSize().padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.height(36.dp).width(36.dp)
+                )
+                Text(
+                    item.displayAuthor,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                item.categories.firstOrNull()?.let { category ->
+                    Text(
+                        category,
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+        }
+        // Voile bas : titre automatique + auteur, lisibles sur chaque tuile.
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                    )
+                )
+                .padding(horizontal = 6.dp, vertical = 5.dp)
+        ) {
+            Text(
+                item.displayTitle,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                item.displayAuthor +
+                    (item.categories.firstOrNull()?.let { " • $it" } ?: "") +
+                    if (item.watched) " • Vu" else "",
+                color = Color.White.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            Modifier.align(Alignment.TopEnd),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.height(34.dp).width(34.dp)) {
+                Icon(
+                    if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = "Favori",
+                    tint = if (item.favorite) Color(0xFFFF5A76) else Color.White
+                )
+            }
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onToggleSelected() },
+                modifier = Modifier.height(34.dp).width(34.dp)
+            )
         }
     }
 }
@@ -835,7 +939,7 @@ private fun FeedScreen(
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (item.isLocal) "Vidéo locale" else "Publication Instagram")
+                                    Text(item.displayTitle)
                                 }
                             }
                         }
@@ -1060,6 +1164,8 @@ private fun SettingsScreen(
     onBack: () -> Unit,
     onImportJson: () -> Unit,
     onExport: () -> Unit,
+    onOpenLegacyTools: () -> Unit,
+    onThemeChange: (String) -> Unit,
     runBusy: (String, suspend () -> String) -> Unit
 ) {
     BackHandler { onBack() }
@@ -1339,6 +1445,32 @@ private fun SettingsScreen(
                 }
             }
             item {
+                Spacer(Modifier.height(8.dp))
+                Text("Apparence", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Violet", "Océan", "Forêt", "Sombre", "Rose").forEach { choice ->
+                        OutlinedButton(onClick = { onThemeChange(choice) }) { Text(choice) }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text("Outils", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "L'ancien écran de démarrage n'est plus la porte d'entrée : " +
+                        "l'APK s'ouvre directement sur la Bibliothèque Reels. " +
+                        "Ses outils (import ZIP d'export Instagram, galerie de fichiers, " +
+                        "sauvegarde complète) restent accessibles ici, sans perte de données.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(onClick = onOpenLegacyTools) {
+                    Text("Ouvrir les anciens outils (ZIP, fichiers)")
+                }
+            }
+            item {
                 if (status.isNotBlank()) {
                     Text(status, style = MaterialTheme.typography.bodySmall)
                 }
@@ -1467,7 +1599,7 @@ private fun EditItemDialog(
     onSave: (InstagramLibraryItem) -> Unit,
     onDelete: () -> Unit
 ) {
-    var title by remember(item.shortcode) { mutableStateOf(item.title) }
+    var title by remember(item.shortcode) { mutableStateOf(item.displayTitle) }
     var description by remember(item.shortcode) { mutableStateOf(item.displayDescription) }
     var author by remember(item.shortcode) { mutableStateOf(item.author) }
     var notes by remember(item.shortcode) { mutableStateOf(item.notes) }
@@ -1504,17 +1636,17 @@ private fun EditItemDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    if (item.isLocal) "Vidéo locale" else "Publication Instagram",
+                    item.displayAuthor,
                     style = MaterialTheme.typography.bodySmall
                 )
-                OutlinedTextField(title, { title = it }, label = { Text("Titre") },
+                OutlinedTextField(title, { title = it }, label = { Text("Titre (automatique)") },
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     description, { description = it },
-                    label = { Text("Description (ce qu'on apprend)") },
+                    label = { Text("Description automatique (ce qu'on apprend)") },
                     modifier = Modifier.fillMaxWidth(), minLines = 3
                 )
-                OutlinedTextField(author, { author = it }, label = { Text("Auteur") },
+                OutlinedTextField(author, { author = it }, label = { Text("Auteur (automatique)") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Text("Playlists / catégories", style = MaterialTheme.typography.titleSmall)
                 categories.forEach { cat ->
@@ -1530,7 +1662,7 @@ private fun EditItemDialog(
                         Text(cat)
                     }
                 }
-                OutlinedTextField(notes, { notes = it }, label = { Text("Note personnelle") },
+                OutlinedTextField(notes, { notes = it }, label = { Text("Note personnelle (à toi seul)") },
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     tags, { tags = it },
